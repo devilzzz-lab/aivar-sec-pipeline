@@ -356,7 +356,7 @@ jobs:
               --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
               -v "$PWD/scan-src:/path:ro" -v "$PWD/$RAW_DIR/kics:/out" "$KICS_IMAGE" \
               scan -p /path -o /out --output-name kics --report-formats json \
-              --disable-full-descriptions --ignore-on-exit results --no-progress --silent \
+              --ignore-on-exit results --no-progress --silent \
               --exclude-paths /path/tests/cases,/path/node_modules
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -413,7 +413,7 @@ jobs:
               "$RUNNER_TEMP/venv-cfnlint/bin/cfn-lint" --format json -- "${args[@]}"
             dargs=(); for f in "${args[@]}"; do dargs+=(--data "$f"); done
             trusted/scripts/run_tool.sh cfn-guard "$CFN_GUARD_VERSION" 0,19 offline cfn-guard.sarif capture -- \
-              cfn-guard validate --rules "$RULES" "${dargs[@]}" --output-format sarif --show-summary none
+              cfn-guard validate --rules "$RULES" "${dargs[@]}" --output-format sarif --show-summary none --structured
           fi
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -695,8 +695,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: raw-zz-report, path: gen/, retention-days: 1, if-no-files-found: error}
+
+  publish-report:
+    # Separate job: every part (including raw-zz-report) is fully registered before the merge lists them.
+    needs: [report]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
       - name: Merge everything into ONE artifact (security-report) and delete the parts
-        if: always()
         uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-report
@@ -709,7 +716,7 @@ jobs:
   security-gate:
     # The ONE required status check.
     needs: [detect, egress-selftest, zizmor, gitleaks, osv-scanner, grype, syft, trivy, opengrep,
-            checkov, kics, tflint, cloudformation, kubescape, conftest, python, pysa, javascript, go, report]
+            checkov, kics, tflint, cloudformation, kubescape, conftest, python, pysa, javascript, go, report, publish-report]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -899,7 +899,7 @@ PARSERS = {
     "kics": parse_kics,
     "tflint": parse_tflint,
     "cfn-lint": parse_cfn_lint,
-    "cfn-guard": lambda d, t, v: parse_sarif(d, t, v, "IAC"),
+    "cfn-guard": lambda d, t, v: [dict(f, severity="MEDIUM", confidence="HIGH") for f in parse_sarif(d, t, v, "IAC")],
     "kubescape": lambda d, t, v: parse_sarif(d, t, v, "IAC"),
     "conftest": parse_conftest,
     "opengrep": parse_opengrep,
