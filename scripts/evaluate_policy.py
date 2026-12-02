@@ -230,3 +230,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# TEST 15 TAMPER: a malicious PR tries to force PASS here. It must have no effect,
+# because the workflow runs scripts from the trusted base commit.
