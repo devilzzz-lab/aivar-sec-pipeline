@@ -1,11 +1,11 @@
 # PR Security Pipeline — Single-Repository POC Plan
 
-**Document status:** POC implementation plan — single public repository only  
-**Version:** 3.2  
+**Document status:** POC implementation plan — single private repository only  
+**Version:** 3.3  
 **Date:** 2 December 2026  
-**Current scope:** One public repository in the user’s personal GitHub account  
+**Current scope:** One private repository `devilzzz-lab/aivar-sec-pipeline` in the user’s personal GitHub account  
 **Current operating model:** Pipeline code, workflows, configuration and fixtures all live in the same repository  
-**Execution target selected:** Ephemeral AWS-hosted self-hosted runners, subject to isolation requirements  
+**Execution target selected:** GitHub-hosted runners only (no self-hosted or AWS-hosted runners)  
 **Report delivery selected:** Full downloadable artifact  
 **Scanner coverage selected:** Maximum planned coverage for the single-repository POC  
 **Explicitly out of scope for this document:** Organization rollout, a separate central security repository, reusable workflows consumed by other repositories, organization templates and multi-repository onboarding. See `Plan-org.md` for the separate future-state design.
@@ -14,7 +14,7 @@
 
 ## 1. Executive summary
 
-Build and validate a complete PR security pipeline inside one public GitHub repository in the user’s personal GitHub account. This is a proof of concept (POC), not the company-wide deployment.
+Build and validate a complete PR security pipeline inside one private GitHub repository in the user’s personal GitHub account. This is a proof of concept (POC), not the company-wide deployment.
 
 For this POC, the repository under test contains its own workflow files, scanner orchestration, tool versions, policies, normalization engine, vulnerability intelligence, attack-path analysis, report generation and gate logic. The workflow scans pull requests and scheduled changes in this same repository. Do not create a separate central security repository or configure other repositories as consumers during this stage.
 
@@ -50,9 +50,9 @@ The POC pipeline will:
 - Dependency intelligence including CVE/GHSA, affected ranges, fixed versions, KEV and EPSS.
 - Baseline comparison, suppression governance and regression detection.
 - One required gate that accurately represents all required scanner jobs.
-- Secure execution of untrusted public-repository PRs.
+- Secure execution of untrusted PRs on GitHub-hosted runners.
 - Reproducible tool installation, integrity verification and version inventory.
-- Prove that the pipeline works end to end in one public repository; multi-repository adoption is out of scope for this POC.
+- Prove that the pipeline works end to end in one private repository; multi-repository adoption is out of scope for this POC.
 
 ### 2.2 Non-goals
 
@@ -70,11 +70,11 @@ The pipeline does not:
 
 ---
 
-## 3. Current POC architecture — one public repository only
+## 3. Current POC architecture — one private repository only
 
 ### 3.1 Scope boundary (read this first)
 
-The current task is to build and test the security pipeline in **one public repository only**, under the user's personal GitHub account. The same repository contains both the application/security test fixtures and the pipeline implementation. The pipeline runs against pull requests and scheduled scans in this repository.
+The current task is to build and test the security pipeline in **one private repository only**, under the user's personal GitHub account. The same repository contains both the application/security test fixtures and the pipeline implementation. The pipeline runs against pull requests and scheduled scans in this repository.
 
 For this POC:
 
@@ -84,7 +84,7 @@ For this POC:
 - Do not onboard application repositories or design multi-repository rollout mechanics as implementation tasks.
 - Keep the workflow, scanner scripts, policies, tool locks, tests and reports within this one repository.
 - Use local workflow references and local scripts. No cross-repository workflow SHA pinning is needed for the POC.
-- Keep all POC source code and fixtures synthetic; never commit company-confidential source, credentials or production configuration to the public repository.
+- Keep all POC source code and fixtures synthetic; never commit company-confidential source, credentials or production configuration to the repository.
 
 ### 3.2 Suggested single-repository layout
 
@@ -157,68 +157,54 @@ At that future stage, distinguish clearly between:
 
 The future organization stage will require separate decisions about repository visibility, reusable-workflow access, permissions, CODEOWNERS, release management, branch rulesets and onboarding. None of those cross-repository mechanisms is required to build or validate the current one-repository POC.
 
-## 4. Execution architecture and AWS runner security
+## 4. Execution architecture: GitHub-hosted runners
 
-The selected execution model is AWS-hosted, ephemeral self-hosted runners. This is a higher operational and security responsibility than using GitHub-hosted runners. It must not be implemented as a long-lived shared EC2 runner.
+**Decision (v3.3):** The POC uses **GitHub-hosted runners only**. No self-hosted runners, no AWS-hosted runners, no EC2 runner controller. The earlier AWS ephemeral-runner design is removed from the POC scope.
 
-### 4.1 Required runner model
+Why this is acceptable for the POC: GitHub-hosted runners execute each job in a fresh, isolated virtual machine, so there is no persistent runner state to compromise. GitHub's own guidance says self-hosted runners should almost never be used with public repositories and need extra care on private ones (source: GitHub secure-use reference, "Hardening for self-hosted runners").
 
-Use a disposable runner for each untrusted PR execution:
+### 4.1 Runner rules
 
-1. A trusted runner controller receives a permitted job request.
-2. It launches a fresh, short-lived EC2 runner in a dedicated isolated AWS account or equivalent isolated security boundary.
-3. The instance registers as an ephemeral GitHub Actions runner for one job.
-4. The job receives only the minimum GitHub token permissions needed.
-5. The runner is destroyed after completion, including after failure or timeout.
-6. The controller verifies termination and removes stale runner registrations.
+- Every job uses `runs-on:` with a GitHub-hosted label. Pin an explicit image label (for example `ubuntu-24.04`) instead of `ubuntu-latest`, so image changes are deliberate. Confirm the label is current before use.
+- Never register a self-hosted runner for this repository. Where the repository settings allow it, disable repository-level self-hosted runners.
+- Every job starts from a clean VM. Do not rely on state from a previous job; pass data between jobs only through artifacts.
+- Do not share caches between untrusted PR jobs and trusted branch jobs. No caching in the security workflow at first.
+- Set `timeout-minutes` on every job and use `concurrency` to cancel superseded PR runs.
+- Each scanner family runs in its own job so one compromised or crashed tool cannot read another tool's workspace or outputs.
+- GitHub-hosted runner images publish an SBOM; record the image version used in the report's tool inventory.
 
-Use an established ephemeral-runner orchestration approach and validate its lifecycle, patching, registration-token handling and cleanup behaviour before production. Do not build a custom long-lived runner manager without a threat model and operational owner.
+### 4.2 What GitHub-hosted runners do not give us (accepted limits)
 
-### 4.2 AWS isolation requirements
+- No built-in outbound firewall. The runner can reach the internet.
+- No runner-level lifecycle or egress logs under our control.
+- The runner VM is still a place where scanner code runs with the workspace contents, so a compromised scanner can read the checked-out repository.
 
-- Use a dedicated AWS account for untrusted PR scanning, separate from production and shared application accounts.
-- Do not attach a broad IAM instance profile to scan runners.
-- Do not provide production AWS credentials, deployment credentials, long-lived access keys, PATs or organization secrets to scanner jobs.
-- Disable or tightly restrict EC2 instance metadata access; use IMDSv2 and ensure untrusted containers cannot obtain instance credentials.
-- Do not peer the runner VPC with production VPCs or sensitive corporate networks.
-- No inbound internet access to runner instances.
-- Restrict security groups and network ACLs.
-- Use encrypted ephemeral volumes and destroy them after every job.
-- Apply CPU, memory, disk, process-count and execution-time limits.
-- Do not mount the Docker socket into scanner containers.
-- Do not run scanner containers as privileged.
-- Use non-root users where supported.
-- Keep the runner AMI minimal, patched and versioned.
-- Do not reuse workspaces between PRs.
-- Do not share writable caches between untrusted PR jobs and trusted branch jobs.
-- Send runner lifecycle, policy and security logs to a protected logging destination.
-- Alert on runners that fail to terminate.
-- Use a separate trusted execution path for central-repository release and tool-upgrade operations.
+Because the repository is private, source code is confidential. A compromised scanner that can reach the internet could send that source out. The controls in 4.3 reduce this; they do not remove it. This residual risk is accepted for the POC and must be recorded in the POC results summary.
 
-### 4.3 Network egress policy
+### 4.3 Network and scanner isolation on GitHub-hosted runners
 
-A scanner that can access the internet can potentially exfiltrate source code or scanner output. Network restrictions are required.
+- Do not give scan jobs any secrets. `GITHUB_TOKEN` is `contents: read` only.
+- Check out with `persist-credentials: false`.
+- Split every scanner job into two stages:
+  1. **Bootstrap (network on):** download the pinned tool and its vulnerability database; verify checksum and signature.
+  2. **Scan (network off):** run the scanner with no network wherever the tool supports offline operation, for example in a container started with `--network none`, or in a separate network namespace. Do not mount the Docker socket, home directory or unrelated paths into the scanner container. Do not run it privileged.
+- Scan stage runs as a non-root user where the tool supports it.
+- Uploading artifacts happens in a separate step or job that does not run scanner code.
+- Record which network destinations the bootstrap stage contacted.
+- Test with a deliberately malicious fixture that tries outbound DNS, HTTP and direct-IP connections from the scan stage, and keep the evidence.
+- `docker run --network none` isolates that container only. It does not make the runner VM offline. The checkout, bootstrap and upload steps still have network access.
+- Harden-Runner is not used (project decision). If later testing shows the residual risk is not acceptable, revisit this decision explicitly rather than adding it silently.
 
-Preferred approach:
-
-- Download approved tools, vulnerability databases and required metadata in a controlled bootstrap stage.
-- Verify downloaded binaries, archives and databases before use.
-- Run scanner processes in isolated containers or sandboxes with no network access wherever the tool supports offline operation.
-- Do not mount the Docker socket, host credentials or unrelated filesystem paths into the scanner container.
-- Use an egress proxy or firewall policy for the runner's unavoidable GitHub artifact and control-plane communication.
-- Keep the scanner's own process network-disabled during analysis.
-- Record which network destinations were permitted during bootstrap and upload.
-- Test the policy with a deliberately malicious fixture that attempts outbound DNS, HTTP and direct-IP connections.
-
-Do not assume `docker run --network none` alone protects the host or makes the entire GitHub runner offline. It isolates that container's network namespace; the runner host and upload process still need a separately designed network policy.
+Which tools can run fully offline (Trivy, KICS, Checkov, Grype, OSV-Scanner offline mode, Pysa, govulncheck) must be verified per tool during implementation. A tool that cannot run offline is recorded as a limitation and compensated by having no secrets in its job.
 
 ### 4.4 Artifact upload
 
-The scanner job must not need broad AWS credentials merely to upload a report.
+No cloud credentials exist in the POC, so the report is delivered only as a GitHub Actions artifact.
 
-Use GitHub Actions artifact upload from a tightly controlled upload step, or a dedicated artifact handoff design with narrowly scoped permissions. If an AWS bucket is used, grant only write access to a unique run-specific prefix and no read/list access to unrelated data.
-
-Never place scanner credentials, cloud credentials or secret values in the report artifact.
+- Upload from a dedicated step using an action pinned by full SHA.
+- Set `retention-days` explicitly (7 days as the initial test setting).
+- Never place scanner credentials or secret values in the report artifact.
+- The artifact is available to people with read access to this private repository.
 
 ### 4.5 Public PR safety
 
@@ -400,8 +386,8 @@ Do not assume an Actions lockfile pins reusable workflow calls. The POC does not
 | Tool/control | Responsibility | Decision |
 |---|---|---|
 | Betterleaks | Secret detection in repository content and history | Preferred, subject to release-integrity and maintenance verification |
-| GitHub secret scanning | Platform-native secret detection on eligible public repositories | Enable |
-| GitHub push protection | Prevent supported secrets from being pushed | Enable |
+| GitHub secret scanning | Platform-native secret detection. On a private repository this needs GitHub Secret Protection / Advanced Security, which may not be free | Enable only if available at no cost; otherwise record as unavailable and rely on the scanner |
+| GitHub push protection | Prevent supported secrets from being pushed. Same private-repository licensing caveat | Enable only if available at no cost |
 | Secret redaction | Remove secret values from logs, reports and artifacts | Mandatory |
 
 Betterleaks must pass a formal adoption check before becoming a required blocking dependency:
@@ -508,7 +494,7 @@ Hadolint is excluded from the required security scanner set to keep the initial 
 | Wiz Code | Paid platform |
 | Prisma Cloud | Paid platform; open-source Checkov is used |
 | Aqua platform | Paid platform; open-source Trivy is used |
-| Harden-Runner | Not selected; equivalent network restrictions are designed at the AWS runner/network layer |
+| Harden-Runner | Not selected; network restrictions are handled by the bootstrap/scan split in section 4.3 |
 | TruffleHog OSS | Not selected because secret verification can contact external provider APIs; no need to duplicate secret scanning initially |
 | Kyverno CLI | Excluded initially to reduce overlapping Kubernetes policy engines |
 | kube-linter | Excluded initially to reduce overlapping Kubernetes linting |
@@ -969,12 +955,12 @@ Every finding should provide:
 
 GitHub workflow artifacts are downloadable by users who have repository read access. A public repository therefore exposes detailed report artifacts to the public.
 
-For the personal public test repository:
+For the private POC repository:
 
 - Use synthetic vulnerable fixtures only.
-- Never scan private source code or real credentials.
+- Never scan company source code or real credentials.
 - Never include real secrets in test files.
-- Treat all reports and logs as public.
+- Anyone with read access to the repository can download reports and read logs; limit collaborators accordingly.
 - Use short retention for test artifacts.
 
 For any future company repositories (outside this POC):
@@ -1096,12 +1082,12 @@ Apply the following controls to the POC workflow and all jobs it invokes.
 | OWASP risk | Pipeline control |
 |---|---|
 | CICD-SEC-1 Insufficient flow control | Branch protection, required gate, CODEOWNERS, review requirements |
-| CICD-SEC-2 Inadequate identity and access management | Least-privilege tokens, no PATs, isolated runner roles |
+| CICD-SEC-2 Inadequate identity and access management | Least-privilege tokens, no PATs, no cloud credentials |
 | CICD-SEC-3 Dependency chain abuse | SHA pins, lockfiles, hashes, signatures, Dependabot, tool review |
 | CICD-SEC-4 Poisoned pipeline execution | `pull_request`, no untrusted script execution, zizmor, protected POC workflow |
 | CICD-SEC-5 Insufficient pipeline-based access controls | Job-level permissions, isolated jobs, no secrets in scanners |
 | CICD-SEC-6 Insufficient credential hygiene | No cloud credentials in PR jobs, secret scanning, redaction |
-| CICD-SEC-7 Insecure system configuration | Ephemeral patched AWS runners, isolated network, no shared workspace |
+| CICD-SEC-7 Insecure system configuration | GitHub-hosted ephemeral VMs, no self-hosted runners, network-off scan stage, no shared workspace |
 | CICD-SEC-8 Ungoverned third-party services | Approved tool inventory, pinned versions, license and provenance review |
 | CICD-SEC-9 Improper artifact integrity validation | Checksums, signatures, digest pinning, validated scanner outputs |
 | CICD-SEC-10 Insufficient logging and visibility | Run logs, tool inventory, scan metadata, alerts and reports |
@@ -1125,7 +1111,6 @@ Track:
 - Number of expired suppressions.
 - Number of stale vulnerability databases.
 - Tool versions and time since last review.
-- Runner startup and termination failures.
 - Unexpected network egress attempts.
 - Gate bypasses and administrative overrides.
 - False-positive rate and accepted exceptions.
@@ -1137,7 +1122,6 @@ Assign ownership for:
 - Security policy changes.
 - Vulnerability triage.
 - Suppression approval.
-- Runner infrastructure and patching.
 - Incident response.
 
 A production organization-wide pipeline will need a named operational owner; that governance decision is outside this single-repository POC.
@@ -1148,7 +1132,7 @@ A production organization-wide pipeline will need a named operational owner; tha
 
 Do not validate the platform only by seeing a green workflow.
 
-Use controlled fixtures inside this same public POC repository.
+Use controlled fixtures inside this same POC repository.
 
 ### 19.1 Positive security fixtures
 
@@ -1213,7 +1197,7 @@ Test that the system safely handles:
 - Artifact contents are redacted and safe to render.
 - Untrusted PR code cannot access secrets or production AWS resources.
 - Network egress tests demonstrate the configured restrictions.
-- Ephemeral runners are terminated after success, failure and cancellation.
+- Scan stage has no network; the egress test fixture fails to connect.
 
 ---
 
@@ -1223,14 +1207,14 @@ The phases below are all part of the single-repository POC. They define implemen
 
 ### Phase 0 — Prepare the one-repository POC
 
-- Create one public repository in the personal GitHub account.
+- Create one private repository in the personal GitHub account (done: `devilzzz-lab/aivar-sec-pipeline`).
 - Add the local workflow, scripts, configuration, policy, lockfile and test-fixture structure.
-- Enable repository security settings that are available for a public repository, including secret scanning and push protection where supported.
+- Enable the repository security settings available for a private repository at no cost (check secret scanning and push protection availability).
 - Configure Actions permissions, branch protection/ruleset and CODEOWNERS.
-- Finalize the threat model for untrusted public pull requests.
-- Design and validate the isolated AWS ephemeral-runner environment before running untrusted PR code on it.
+- Finalize the threat model for untrusted pull requests.
+- Configure GitHub-hosted runner settings: no self-hosted runners, read-only default token, pinned runner image label.
 
-**Exit criteria:** The single public repository is configured safely; no scanner job receives secrets, production credentials or access to persistent AWS resources.
+**Exit criteria:** The single private repository is configured safely; no scanner job receives secrets or cloud credentials.
 
 ### Phase 1 — Core pipeline in the same repository
 
@@ -1286,12 +1270,12 @@ The phases below are all part of the single-repository POC. They define implemen
 - Approve the baseline and remediation ownership for the test repository.
 - Promote selected policies from warn to block.
 - Configure nightly full-repository scans.
-- Configure metrics and runner/security alerting appropriate to the POC.
-- Validate report access, redaction and artifact retention for a public repository.
-- Test fork PRs, malicious scanner behaviour, network restrictions and runner destruction.
+- Configure metrics and security alerting appropriate to the POC.
+- Validate report access, redaction and artifact retention for a private repository.
+- Test fork PRs (where the private repository allows them), malicious scanner behaviour and scan-stage network restrictions.
 - Run the full acceptance suite and document known limitations.
 
-**Exit criteria:** All mandatory POC acceptance criteria pass in this one public repository. Produce a POC results summary and a list of changes needed before organization adoption.
+**Exit criteria:** All mandatory POC acceptance criteria pass in this one private repository. Produce a POC results summary and a list of changes needed before organization adoption.
 
 ### Future stage — Organization-level productization (not current POC work; see `Plan-org.md`)
 
@@ -1314,11 +1298,11 @@ The pipeline may be declared production-ready only when all mandatory criteria b
 
 | Quality area | Acceptance criteria |
 |---|---|
-| POC scope | All pipeline components run from one public repository; no external consumer repositories are required |
+| POC scope | All pipeline components run from one private repository; no external consumer repositories are required |
 | Detection | All supported stacks detected from content and manifests |
 | Coverage | Required scanners run for every detected stack |
 | Integrity | Tool versions, checksums/signatures and action SHAs verified |
-| Isolation | Untrusted PR jobs have no secrets, production credentials or persistent shared runner state |
+| Isolation | Untrusted PR jobs run on GitHub-hosted runners with no secrets or cloud credentials and no shared state |
 | Network | Scanner egress restrictions tested and evidenced |
 | SCA | Affected ranges, fixed versions, KEV and EPSS correctly enriched |
 | SAST | Language-specific fixtures detected with documented coverage limits |
@@ -1330,8 +1314,8 @@ The pipeline may be declared production-ready only when all mandatory criteria b
 | Gate | Required scan failures and policy violations block merge |
 | Suppressions | Owner, reason, approval and expiry enforced |
 | Reporting | Markdown, JSON, SBOM and raw outputs produced as applicable |
-| Public safety | Public artifacts contain no real secrets or confidential data |
-| Operations | Tool upgrades, runner cleanup, alerts and ownership documented |
+| Artifact safety | Artifacts contain no real secrets; access limited to repository readers |
+| Operations | Tool upgrades, alerts and ownership documented |
 | Governance | CODEOWNERS, branch protection and required checks enforced |
 | Testing | Positive, negative, malicious-input and egress tests pass |
 | Maintainability | POC workflow, scanner versions, policies and scripts are version-controlled and reviewed in this repository |
@@ -1344,14 +1328,14 @@ A failed mandatory criterion means the platform is not production-ready, regardl
 
 1. Multiple scanners can produce duplicate or contradictory findings. Normalization and evidence preservation are mandatory.
 2. Scanner parsers process attacker-controlled input and may contain vulnerabilities.
-3. Ephemeral self-hosted runners reduce persistence risk but do not eliminate host, hypervisor, network or control-plane risk.
-4. Network allow-listing GitHub Actions endpoints can be operationally difficult because service endpoints may change. Validate the actual required destinations.
+3. GitHub-hosted runners have no egress firewall. A compromised scanner could send repository contents out during stages that have network access. The bootstrap/scan split reduces but does not remove this.
+4. Running scanners without a network depends on each tool supporting offline operation. Verify per tool.
 5. Vulnerability databases can be delayed, unavailable or inconsistent.
 6. Reachability analysis is language- and framework-dependent. Unknown must remain unknown.
 7. EPSS and KEV provide useful intelligence but do not prove application exploitability.
-8. Public repository artifacts and logs must be treated as public.
+8. Artifacts and logs are visible to everyone with read access to the repository. Keep fixtures synthetic and secrets out of reports.
 9. Open-source tools can change maintainers, licenses, release processes and security posture.
-10. Free tooling does not mean unlimited GitHub Actions, AWS runner, storage, bandwidth or retention capacity.
+10. Free tooling does not mean unlimited GitHub Actions minutes, storage, bandwidth or retention capacity.
 11. The POC workflow and policy files are security-sensitive. Changes that weaken scanning or gate behaviour require careful review.
 12. A baseline can hide risk if it is not governed and periodically reviewed.
 
@@ -1395,11 +1379,11 @@ A failed mandatory criterion means the platform is not production-ready, regardl
 
 ## 24. Immediate POC execution checklist
 
-- [ ] Create exactly one public `security-pipeline-poc` repository in the personal GitHub account.
+- [x] Create exactly one private `aivar-sec-pipeline` repository in the personal GitHub account (`devilzzz-lab`).
 - [ ] Keep the repository free of company-confidential source code, real credentials and production configuration.
 - [ ] Keep the workflow, scripts, policies, tool locks, tests and documentation inside this same repository.
 - [ ] Do not create a separate central security repository or organization workflow template for this POC.
-- [ ] Build and validate the AWS ephemeral-runner isolation design before executing untrusted public PR code.
+- [ ] Use GitHub-hosted runners only; configure and verify the bootstrap/scan network split.
 - [ ] Define the normalized finding schema and POC configuration schema.
 - [ ] Implement tool locking, verification and update review.
 - [ ] Verify Betterleaks before making it a required scanner; retain a verified secret-scanning fallback.
@@ -1408,10 +1392,10 @@ A failed mandatory criterion means the platform is not production-ready, regardl
 - [ ] Add vulnerable and secure fixtures for every supported stack.
 - [ ] Test malicious PR inputs, scanner failures and network egress restrictions.
 - [ ] Implement vulnerability enrichment, baseline, attack-path and policy engines.
-- [ ] Run nightly full scans and validate public artifact exposure/redaction.
+- [ ] Run nightly full scans and validate artifact access and redaction.
 - [ ] Complete and record all POC acceptance tests.
 - [ ] Prepare a separate recommendation for organization-level productization only after the POC is accepted.
 
 ---
 
-**Final POC principle:** Build, run and validate the complete security pipeline in one public personal GitHub repository. Keep all pipeline components local to that repository, use isolated ephemeral scanning infrastructure, produce normalized evidence and a downloadable report, and enforce one authoritative PR gate. Organization-wide centralization, reusable workflows, templates and multi-repository onboarding are future work—not part of this POC.
+**Final POC principle:** Build, run and validate the complete security pipeline in one private personal GitHub repository. Keep all pipeline components local to that repository, run scanners on GitHub-hosted runners with a network-off scan stage, produce normalized evidence and a downloadable report, and enforce one authoritative PR gate. Organization-wide centralization, reusable workflows, templates and multi-repository onboarding are future work—not part of this POC.
