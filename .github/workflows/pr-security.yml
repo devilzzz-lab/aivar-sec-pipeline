@@ -249,7 +249,7 @@ jobs:
         with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
       - name: Bootstrap - install cosign, verify the Trivy release signature, install Trivy (network on)
         run: |
-          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json cosign "$RUNNER_TEMP/tools"
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json cosign verify-tools
           python3 trusted/scripts/verify_signed_release.py trusted/tools/tools.lock.json trivy "$RUNNER_TEMP/verify" "$RAW_DIR/trivy/signature.json"
           python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json trivy "$RUNNER_TEMP/tools"
       - name: Bootstrap - download vulnerability DB and misconfiguration checks (network on)
@@ -286,7 +286,7 @@ jobs:
         with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
       - name: Bootstrap - verify signature and install Opengrep + pinned rules (network on)
         run: |
-          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json cosign "$RUNNER_TEMP/tools"
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json cosign verify-tools
           python3 trusted/scripts/verify_signed_release.py trusted/tools/tools.lock.json opengrep "$RUNNER_TEMP/verify" "$RAW_DIR/opengrep/signature.json"
           python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json opengrep "$RUNNER_TEMP/tools"
           python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json opengrep-rules "$RUNNER_TEMP/rules"
@@ -530,8 +530,7 @@ jobs:
             "$GITHUB_WORKSPACE/scan-src" "$W/models" > .pyre_configuration
           export PATH="$V/bin:$PATH"
           "$GITHUB_WORKSPACE/trusted/scripts/run_offline.sh" env "PYSA_FRAMEWORK_MODELS=$GITHUB_WORKSPACE/trusted/policies/pysa/framework-models" python3 "$GITHUB_WORKSPACE/trusted/scripts/pysa_prune_models.py" \
-            "$LIB" "$GITHUB_WORKSPACE/trusted/policies/pysa/models" "$W/models" \
-            "[\"pyre\",\"--noninteractive\",\"analyze\",\"--save-results-to\",\"$W/verify\"]"
+            "$LIB" "$GITHUB_WORKSPACE/trusted/policies/pysa/models" "$W/models"
           cd "$GITHUB_WORKSPACE"
           mkdir -p "$RAW_DIR/pysa"; cp "$W/models/pruned.json" "$RAW_DIR/pysa/pruned-models.json"
           ( cd "$W" && "$GITHUB_WORKSPACE/trusted/scripts/run_tool.sh" pysa 0.10.0 0 offline taint-output.json file -- \

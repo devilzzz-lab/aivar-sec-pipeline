@@ -61,7 +61,14 @@ def safe_unzip(archive, dest):
             mode = (info.external_attr >> 16) & 0o170000
             if mode == 0o120000:
                 die("zip contains a symlink: %s" % info.filename)
-        zf.extractall(dest)
+        for info in zf.infolist():
+            target = os.path.join(dest, info.filename)
+            if info.is_dir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target) or dest, exist_ok=True)
+            with zf.open(info) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
 
 
 def main():

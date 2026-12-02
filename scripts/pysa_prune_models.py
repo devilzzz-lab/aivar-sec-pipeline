@@ -7,8 +7,8 @@ good stdlib sinks too (for example subprocess and os.system). This script copies
 the bundled models plus our own models, then removes ONLY the top-level model
 blocks that Pysa reports as unverifiable, and repeats until verification passes.
 
-Usage: pysa_prune_models.py <pyre_check_lib_dir> <our_models_dir> <out_dir> <verify_cmd_json>
-  verify_cmd_json: JSON list, the pyre command that verifies models, run in cwd.
+Usage: pysa_prune_models.py <pyre_check_lib_dir> <our_models_dir> <out_dir>
+  Runs `pyre --noninteractive analyze` in the current directory to verify models.
 Writes <out_dir>/pruned.json listing every removed block (shown in the report).
 """
 import json
@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ERR_RE = re.compile(r"(?P<file>[^\s:]+\.pysa):(?P<line>\d+)(?::\d+)?[: ]")
 
@@ -46,8 +47,8 @@ def block_bounds(lines, idx):
 
 
 def main():
-    lib, ours, out, cmd_json = sys.argv[1:5]
-    cmd = json.loads(cmd_json)
+    lib, ours, out = sys.argv[1:4]
+    cmd = ["pyre", "--noninteractive", "analyze", "--save-results-to", tempfile.mkdtemp(prefix="pysa-verify-")]
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     copy_tree(os.path.join(lib, "taint", "common"), os.path.join(out, "common"))

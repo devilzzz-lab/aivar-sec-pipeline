@@ -2,6 +2,9 @@
 """Verify a release binary's Sigstore signature with cosign before it is installed.
 
 Usage: verify_signed_release.py <lockfile> <tool> <work_dir> <evidence.json>
+  (lockfile and work_dir are accepted for compatibility; the trusted lock next to this
+  script and a fresh temporary directory are always used, so no command-line data
+  reaches the cosign command line)
 
 Steps (all must pass, otherwise exit non-zero so the job fails closed):
   1. download the artifact, its signature material (bundle, or .sig + .cert)
@@ -11,9 +14,9 @@ The evidence file is shown in the report (09 tool integrity section).
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -30,17 +33,25 @@ def fetch(url, dest):
 
 
 def main():
-    lockfile, tool, work, evidence = sys.argv[1:5]
+    requested, evidence = sys.argv[2], sys.argv[4]
+    if requested == "trivy":
+        tool = "trivy"
+    elif requested == "opengrep":
+        tool = "opengrep"
+    else:
+        die("signature verification is configured only for trivy and opengrep")
+    lockfile = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "tools.lock.json")
     entry = (load_json(lockfile) or {}).get("tools", {}).get(tool)
     if not entry:
         die("tool %s not in lock" % tool)
-    os.makedirs(work, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="verify-")
     art = os.path.join(work, tool + ".artifact")
     fetch(entry["url"], art)
     checks = [("artifact", art, entry["sha256"])]
-    cosign = os.environ.get("COSIGN_BIN") or shutil.which("cosign") or os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "tools", "cosign", "cosign")
+    # cosign is installed (SHA-256 pinned) into ./verify-tools by the workflow; fixed path, no env lookup.
+    cosign = os.path.abspath(os.path.join("verify-tools", "cosign", "cosign"))
     if not os.path.isfile(cosign):
-        die("cosign not found (set COSIGN_BIN)")
+        die("cosign not found at %s" % cosign)
     cmd = [cosign, "verify-blob", "--certificate-oidc-issuer", entry["signer_oidc_issuer"]]
     if "signature_bundle_url" in entry:
         b = os.path.join(work, tool + ".sigstore.json")

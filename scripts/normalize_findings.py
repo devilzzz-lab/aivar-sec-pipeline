@@ -590,7 +590,11 @@ def parse_opengrep(doc, tool, version):
         cid = r.get("check_id") or ""
         cat = "IAC" if (".terraform." in cid or ".dockerfile." in cid or cid.startswith(("terraform.", "dockerfile."))) else "CODE"
         f = base(tool, version, cat)
-        f["rule_id"] = cid.split("policies.opengrep.")[-1]
+        rid = re.sub(r"^.*?opengrep-rules-[0-9a-f]{7,40}\.", "", cid)
+        rid = re.sub(r"^.*?policies\.opengrep\.", "poc.", rid)
+        f["rule_id"] = rid
+        if rid != cid and not rid.startswith("poc."):
+            f["rule_url"] = "https://github.com/opengrep/opengrep-rules/tree/main/" + "/".join(rid.split(".")[:-1])
         f["title"] = (ex.get("message") or cid)[:300]
         f["description"] = (ex.get("message") or "")[:1500]
         f["severity"] = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}.get(str(ex.get("severity")).upper(), sev_word(ex.get("severity")))
