@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "description": "Approved baseline. Changes require security-owner review (CODEOWNERS). Each entry needs finding_id, owner, approved_by, target_date.",
+  "approved": []
+}

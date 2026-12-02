@@ -1,0 +1,366 @@
+name: pr-security
+
+# Security pipeline for this repository (Plan-poc.md v3.3).
+# - pull_request only for untrusted code; never pull_request_target / workflow_run.
+# - GitHub-hosted runners only.
+# - Scripts, policy and tool lock come from the TRUSTED checkout (base commit on PRs).
+#   The code under test comes from the PR merge commit and is never executed.
+# - Every scanner: network-on bootstrap, then a network-off scan stage.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      scan_fixtures:
+        description: "Also scan fixtures/intentionally-vulnerable (self-test)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SCAN_FIXTURES: ${{ github.event_name == 'workflow_dispatch' && inputs.scan_fixtures && 'true' || 'false' }}
+
+jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target
+          persist-credentials: false
+      - name: Prepare scan source
+        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - name: Detect stacks (reads files only)
+        run: |
+          mkdir -p out
+          excl=()
+          if [ "$SCAN_FIXTURES" != "true" ]; then excl=(--exclude fixtures/intentionally-vulnerable); fi
+          python3 trusted/scripts/detect_stacks.py scan-src out/detect.json "${excl[@]}"
+      - name: Upload detection result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-detect
+          path: out/detect.json
+          retention-days: 7
+          if-no-files-found: error
+
+  egress-selftest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Prove the scan stage has no network
+        run: |
+          mkdir -p out
+          trusted/scripts/egress_selftest.sh out/egress.json
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-egress
+          path: out/egress.json
+          retention-days: 7
+          if-no-files-found: warn
+
+  zizmor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target
+          persist-credentials: false
+      - name: Prepare scan source
+        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - name: Bootstrap - install pinned zizmor (network on)
+        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json zizmor "$RUNNER_TEMP/tools"
+      - name: Scan - zizmor (network off)
+        run: |
+          mkdir -p out
+          rc=0
+          trusted/scripts/run_offline.sh zizmor --offline --format sarif --no-exit-codes scan-src/.github/workflows > out/zizmor.sarif || rc=$?
+          python3 trusted/scripts/write_status.py out/status.json zizmor "$ZIZMOR_VERSION" "$rc" out/zizmor.sarif 0
+      - name: Upload raw results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-zizmor
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  gitleaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target
+          persist-credentials: false
+      - name: Prepare scan source
+        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - name: Bootstrap - install pinned gitleaks (network on)
+        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json gitleaks "$RUNNER_TEMP/tools"
+      - name: Scan - gitleaks (network off, values redacted)
+        run: |
+          mkdir -p out
+          rc=0
+          trusted/scripts/run_offline.sh gitleaks dir scan-src --no-banner --redact --exit-code 0 --report-format json --report-path out/gitleaks.json || rc=$?
+          python3 trusted/scripts/write_status.py out/status.json gitleaks "$GITLEAKS_VERSION" "$rc" out/gitleaks.json 0
+      - name: Upload raw results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-gitleaks
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  osv-scanner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target
+          persist-credentials: false
+      - name: Prepare scan source
+        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - name: Bootstrap - install pinned osv-scanner (network on)
+        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json osv-scanner "$RUNNER_TEMP/tools"
+      - name: Bootstrap - download offline vulnerability databases (trusted synthetic project only)
+        run: |
+          mkdir -p out
+          osv-scanner scan source --offline --download-offline-databases -r --format json trusted/config/osv-bootstrap > /dev/null || true
+          printf '{"downloaded_utc": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > out/osv-db.json
+      - name: Scan - osv-scanner (network off)
+        run: |
+          rc=0
+          trusted/scripts/run_offline.sh osv-scanner scan source --offline -r --format json scan-src > out/osv-scanner.json 2> out/osv-scanner.stderr.txt || rc=$?
+          note=""
+          if [ "$rc" = "128" ]; then
+            # exit 128 = no supported package files found; that is a valid, empty result
+            echo '{"results": []}' > out/osv-scanner.json
+            note="no supported package files found"
+            rc=0
+          fi
+          python3 trusted/scripts/write_status.py out/status.json osv-scanner "$OSV_SCANNER_VERSION" "$rc" out/osv-scanner.json 0,1 "$note"
+      - name: Upload raw results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-osv-scanner
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  grype:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target
+          persist-credentials: false
+      - name: Prepare scan source
+        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - name: Bootstrap - install pinned grype (network on)
+        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json grype "$RUNNER_TEMP/tools"
+      - name: Bootstrap - update vulnerability database (network on)
+        env:
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
+          GRYPE_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          mkdir -p out
+          grype db update
+          grype db status -o json > out/db-status.json
+      - name: Scan - grype (network off)
+        env:
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
+          GRYPE_DB_AUTO_UPDATE: "false"
+          GRYPE_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          rc=0
+          trusted/scripts/run_offline.sh env "GRYPE_DB_CACHE_DIR=$GRYPE_DB_CACHE_DIR" GRYPE_DB_AUTO_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false \
+            grype dir:scan-src -o json --file out/grype.json || rc=$?
+          python3 trusted/scripts/write_status.py out/status.json grype "$GRYPE_VERSION" "$rc" out/grype.json 0
+      - name: Upload raw results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-grype
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  syft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target
+          persist-credentials: false
+      - name: Prepare scan source
+        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - name: Bootstrap - install pinned syft (network on)
+        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json syft "$RUNNER_TEMP/tools"
+      - name: Scan - syft SBOM (network off)
+        run: |
+          mkdir -p out
+          rc=0
+          trusted/scripts/run_offline.sh env SYFT_CHECK_FOR_APP_UPDATE=false \
+            syft dir:scan-src -o cyclonedx-json=out/cyclonedx.json -o spdx-json=out/spdx.json || rc=$?
+          python3 trusted/scripts/write_status.py out/status.json syft "$SYFT_VERSION" "$rc" out/cyclonedx.json 0
+      - name: Upload raw results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-syft
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  report:
+    needs: [detect, egress-selftest, zizmor, gitleaks, osv-scanner, grype, syft]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts and policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Download raw scanner results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: raw-*
+          path: raw
+      - name: Normalize, compare, evaluate, report
+        env:
+          TARGET_SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p work
+          python3 trusted/scripts/normalize_findings.py raw trusted/config/policy.json work/findings.json
+          python3 trusted/scripts/compare_baseline.py work/findings.json trusted/config/baseline.json work/baseline.json
+          python3 trusted/scripts/evaluate_policy.py work/findings.json trusted/config/policy.json trusted/config/suppressions.json work/verdict.json
+          python3 trusted/scripts/build_report.py work/findings.json work/verdict.json raw trusted/config/policy.json trusted/config/suppressions.json security-report
+          cat security-report/00-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload security report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-report
+          path: security-report/
+          retention-days: 7
+          if-no-files-found: error
+
+  security-gate:
+    # The ONE required status check.
+    needs: [detect, egress-selftest, zizmor, gitleaks, osv-scanner, grype, syft, report]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Download report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: security-report
+          path: report
+        continue-on-error: true
+      - name: Evaluate gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 trusted/scripts/gate.py report/normalized/verdict.json

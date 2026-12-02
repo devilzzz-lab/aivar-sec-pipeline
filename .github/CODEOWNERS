@@ -1,0 +1,6 @@
+# Security-sensitive paths. Changes need review from the owner.
+/.github/            @devilzzz-lab
+/scripts/            @devilzzz-lab
+/config/             @devilzzz-lab
+/tools/              @devilzzz-lab
+/Plan-poc.md         @devilzzz-lab

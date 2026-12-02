@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "notes": [
+    "sha256 values come from the GitHub release asset 'digest' field, which GitHub computes at upload time. They are independent of any checksum file published by the project.",
+    "signature_verified=false means a cosign/sigstore check has not been done yet. Grype and Syft publish sigstore bundles; this is a tracked gap, see docs/tool-upgrade-process.md.",
+    "No tool is installed from 'latest'. Changing a version here requires review (CODEOWNERS)."
+  ],
+  "tools": {
+    "zizmor": {
+      "version": "1.33.1",
+      "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43",
+      "type": "tar.gz",
+      "binary": "zizmor",
+      "license": "MIT",
+      "source": "https://github.com/zizmorcore/zizmor",
+      "release_immutable": true,
+      "signature_verified": false,
+      "reviewed": "2026-12-02"
+    },
+    "gitleaks": {
+      "version": "8.30.1",
+      "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+      "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+      "type": "tar.gz",
+      "binary": "gitleaks",
+      "license": "MIT",
+      "source": "https://github.com/gitleaks/gitleaks",
+      "release_immutable": false,
+      "signature_verified": false,
+      "reviewed": "2026-12-02",
+      "note": "Interim secret scanner. Betterleaks adoption check (plan section 7.2) is still pending."
+    },
+    "osv-scanner": {
+      "version": "2.7.1",
+      "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64",
+      "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8",
+      "type": "binary",
+      "binary": "osv-scanner",
+      "license": "Apache-2.0",
+      "source": "https://github.com/google/osv-scanner",
+      "release_immutable": false,
+      "signature_verified": false,
+      "reviewed": "2026-12-02"
+    },
+    "grype": {
+      "version": "0.122.1",
+      "url": "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz",
+      "sha256": "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538",
+      "type": "tar.gz",
+      "binary": "grype",
+      "license": "Apache-2.0",
+      "source": "https://github.com/anchore/grype",
+      "release_immutable": true,
+      "signature_verified": false,
+      "reviewed": "2026-12-02"
+    },
+    "syft": {
+      "version": "1.57.2",
+      "url": "https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz",
+      "sha256": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b",
+      "type": "tar.gz",
+      "binary": "syft",
+      "license": "Apache-2.0",
+      "source": "https://github.com/anchore/syft",
+      "release_immutable": true,
+      "signature_verified": false,
+      "reviewed": "2026-12-02"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "policy_version": "0.1.0",
+  "description": "Gate policy for the POC. Read from the TRUSTED checkout (base branch on PRs), never from the PR.",
+  "tools": {
+    "zizmor":      {"required": true, "mode": "block", "category": "WORKFLOW"},
+    "gitleaks":    {"required": true, "mode": "block", "category": "SECRETS"},
+    "osv-scanner": {"required": true, "mode": "block", "category": "SCA"},
+    "grype":       {"required": true, "mode": "block", "category": "SCA"},
+    "syft":        {"required": true, "mode": "block", "category": "SBOM"}
+  },
+  "checks": {
+    "egress_selftest": {"required": true}
+  },
+  "stack_scanners": {
+    "_comment": "Scanners planned per stack. implemented=false means Phase 2/3 has not built it yet. A detected stack with an unimplemented scanner is reported as a COVERAGE GAP (warn), never as a clean scan.",
+    "terraform":      {"scanners": ["checkov", "trivy-config", "kics", "tflint"], "implemented": false, "gap_mode": "warn"},
+    "cloudformation": {"scanners": ["cfn-lint", "cfn-guard", "checkov", "trivy-config", "kics"], "implemented": false, "gap_mode": "warn"},
+    "cdk":            {"scanners": ["cdk-synth+cfn-scanners"], "implemented": false, "gap_mode": "warn"},
+    "kubernetes":     {"scanners": ["kubescape", "checkov", "trivy-config", "kics", "conftest"], "implemented": false, "gap_mode": "warn"},
+    "helm":           {"scanners": ["helm-template+kubernetes-scanners"], "implemented": false, "gap_mode": "warn"},
+    "kustomize":      {"scanners": ["kustomize-build+kubernetes-scanners"], "implemented": false, "gap_mode": "warn"},
+    "docker":         {"scanners": ["checkov", "trivy-config"], "implemented": false, "gap_mode": "warn"},
+    "python":         {"scanners": ["bandit", "pysa", "pip-audit"], "implemented": false, "gap_mode": "warn"},
+    "javascript":     {"scanners": ["eslint-plugin-security", "npm-audit"], "implemented": false, "gap_mode": "warn"},
+    "go":             {"scanners": ["govulncheck", "gosec", "staticcheck"], "implemented": false, "gap_mode": "warn"}
+  },
+  "blocking": {
+    "block_new_severities": ["CRITICAL"],
+    "block_new_high_when_fix_available": true,
+    "block_kev": true,
+    "block_secrets": true,
+    "block_workflow_severities": ["HIGH", "CRITICAL"]
+  },
+  "intelligence": {
+    "grype_db_max_age_days": 5
+  },
+  "suppressions": {
+    "max_lifetime_days": 90,
+    "require_owner": true,
+    "require_approver_different_from_owner": true,
+    "require_reason": true
+  }
+}
