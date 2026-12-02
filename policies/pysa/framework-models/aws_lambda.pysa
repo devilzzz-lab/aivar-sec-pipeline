@@ -1,5 +1,5 @@
-# Our own Pysa models (trusted). Never pruned: a failure here fails the scan.
-
+# AWS Lambda sources (trusted). Pruned automatically when the code has no Lambda handlers
+# (Pysa reports a ModelQuery that matches nothing as an error).
 # AWS Lambda: the first parameter of a handler is attacker-controlled input.
 ModelQuery(
   name = "aws_lambda_event_is_user_controlled",

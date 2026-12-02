@@ -33,8 +33,22 @@ def _validated_members(tar, dest):
 
 
 def safe_extract(archive, dest):
+    """Extract regular files and directories one by one (no tarfile.extractall)."""
     with tarfile.open(archive, "r:gz") as tar:
-        tar.extractall(dest, members=_validated_members(tar, dest))
+        for m in _validated_members(tar, dest):
+            target = os.path.join(dest, m.name)
+            if m.isdir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            if not m.isfile():
+                continue
+            os.makedirs(os.path.dirname(target) or dest, exist_ok=True)
+            src = tar.extractfile(m)
+            if src is None:
+                continue
+            with src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(target, (m.mode & 0o755) | 0o600)
 
 
 def safe_unzip(archive, dest):
@@ -77,7 +91,7 @@ def main():
 
     bindir = os.path.join(install_dir, name)
     os.makedirs(bindir, exist_ok=True)
-    final = os.path.join(bindir, entry["binary"])
+    final = os.path.join(bindir, entry.get("binary") or name)
     if entry["type"] == "binary":
         shutil.move(tmp, final)
     elif entry["type"] == "data-zip":
