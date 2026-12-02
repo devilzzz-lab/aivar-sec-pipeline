@@ -1,0 +1,4 @@
+{"title": "CloudFormation: encrypted private bucket with logging",
+ "expect": "PASS_OR_WARN",
+ "expect_stacks": ["cloudformation"],
+ "why": "Negative fixture for CloudFormation scanners."}

@@ -1,3 +1,0 @@
-# Synthetic fixture: current versions, expected to be clean.
-requests==2.33.0
-PyYAML==6.0.2

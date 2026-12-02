@@ -1,3 +1,0 @@
-# Synthetic fixture: old versions with known CVEs and known fixed versions.
-requests==2.19.0
-PyYAML==5.3

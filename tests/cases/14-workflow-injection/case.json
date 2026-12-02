@@ -1,0 +1,6 @@
+{"title": "GitHub Actions: script injection, pull_request_target with PR checkout, write-all, unpinned actions",
+ "expect": "FAIL",
+ "expect_stacks": ["github_actions"],
+ "expect_tools_with_findings": ["zizmor"],
+ "target_path": ".github/workflows/demo-insecure.yml",
+ "why": "The exact pattern behind the 2026 Trivy compromise. It triggers only on events that never run from a PR branch, so it cannot execute during the test."}

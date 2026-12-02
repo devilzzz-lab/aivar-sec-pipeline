@@ -1,11 +1,14 @@
 name: pr-security
 
-# Security pipeline for this repository (Plan-poc.md v3.3).
+# Security pipeline for this repository (Plan-poc.md).
 # - pull_request only for untrusted code; never pull_request_target / workflow_run.
-# - GitHub-hosted runners only.
-# - Scripts, policy and tool lock come from the TRUSTED checkout (base commit on PRs).
-#   The code under test comes from the PR merge commit and is never executed.
-# - Every scanner: network-on bootstrap, then a network-off scan stage.
+# - GitHub-hosted runners only. No secrets are used anywhere in this workflow.
+# - Scripts, policies, rules and the tool lock come from the TRUSTED checkout
+#   (base commit on PRs, the pushed commit otherwise). The code under test is
+#   only read as data; it is never built, installed or executed.
+# - Every scanner: bootstrap stage (network on: download + verify the pinned tool
+#   and its database), then scan stage (network off) wherever the tool supports it.
+# - Output: ONE artifact "security-report" containing Report/report.md plus JSON.
 
 on:
   pull_request:
@@ -16,8 +19,8 @@ on:
     - cron: "17 2 * * *"
   workflow_dispatch:
     inputs:
-      scan_fixtures:
-        description: "Also scan fixtures/intentionally-vulnerable (self-test)"
+      scan_test_cases:
+        description: "Also scan tests/cases (self-test of every scanner)"
         type: boolean
         default: false
 
@@ -29,338 +32,683 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  SCAN_FIXTURES: ${{ github.event_name == 'workflow_dispatch' && inputs.scan_fixtures && 'true' || 'false' }}
+  SCAN_TEST_CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.scan_test_cases && 'true' || 'false' }}
+  TRUSTED_REF: ${{ github.event.pull_request.base.sha || github.sha }}
+  RAW_DIR: out/Report/raw
+  PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
+  # ------------------------------------------------------------------ detect
   detect:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
+    outputs:
+      terraform: ${{ steps.d.outputs.terraform }}
+      cloudformation: ${{ steps.d.outputs.cloudformation }}
+      cfn: ${{ steps.d.outputs.cfn }}
+      cdk: ${{ steps.d.outputs.cdk }}
+      kubernetes: ${{ steps.d.outputs.kubernetes }}
+      k8s: ${{ steps.d.outputs.k8s }}
+      docker: ${{ steps.d.outputs.docker }}
+      iac: ${{ steps.d.outputs.iac }}
+      python: ${{ steps.d.outputs.python }}
+      javascript: ${{ steps.d.outputs.javascript }}
+      go: ${{ steps.d.outputs.go }}
     steps:
-      - name: Checkout trusted scripts
+      - name: Checkout trusted pipeline code (base commit)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
       - name: Checkout code under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: target
-          persist-credentials: false
+        with: {ref: "${{ github.sha }}", path: target, persist-credentials: false}
       - name: Prepare scan source
         run: trusted/scripts/prepare_scan_src.sh target scan-src
-      - name: Detect stacks (reads files only)
+      - id: d
+        name: Detect stacks (reads files only, never executes them)
         run: |
-          mkdir -p out
+          mkdir -p "$RAW_DIR/detect"
           excl=()
-          if [ "$SCAN_FIXTURES" != "true" ]; then excl=(--exclude fixtures/intentionally-vulnerable); fi
-          python3 trusted/scripts/detect_stacks.py scan-src out/detect.json "${excl[@]}"
-      - name: Upload detection result
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: raw-detect
-          path: out/detect.json
-          retention-days: 7
-          if-no-files-found: error
+          if [ "$SCAN_TEST_CASES" != "true" ]; then excl=(--exclude tests/cases); fi
+          python3 trusted/scripts/detect_stacks.py scan-src "$RAW_DIR/detect/detect.json" "${excl[@]}"
+          trusted/scripts/run_tool.sh suppression-audit 1 0 offline suppression-audit.json capture -- \
+            python3 trusted/scripts/audit_inline_suppressions.py scan-src
+          printf '{"trusted_ref": "%s", "target_sha": "%s", "event": "%s", "runner_os": "%s", "runner_image": "%s"}\n' \
+            "$TRUSTED_REF" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$RUNNER_OS" "${ImageOS:-unknown}/${ImageVersion:-unknown}" > "$RAW_DIR/detect/run-context.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-detect, path: out/, retention-days: 1, if-no-files-found: error}
 
+  # ---------------------------------------------------------- egress self-test
   egress-selftest:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
     steps:
-      - name: Checkout trusted scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
-      - name: Prove the scan stage has no network
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - name: Prove the scan stage has no network (DNS, HTTPS, direct IP)
         run: |
-          mkdir -p out
-          trusted/scripts/egress_selftest.sh out/egress.json
-      - name: Upload evidence
-        if: always()
+          mkdir -p "$RAW_DIR/egress-selftest"
+          trusted/scripts/egress_selftest.sh "$RAW_DIR/egress-selftest/egress.json"
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: raw-egress
-          path: out/egress.json
-          retention-days: 7
-          if-no-files-found: warn
+        with: {name: raw-egress-selftest, path: out/, retention-days: 1, if-no-files-found: warn}
 
+  # ------------------------------------------------------- always-on scanners
   zizmor:
+    needs: detect
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
     steps:
-      - name: Checkout trusted scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
-      - name: Checkout code under test
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: target
-          persist-credentials: false
-      - name: Prepare scan source
-        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
       - name: Bootstrap - install pinned zizmor (network on)
         run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json zizmor "$RUNNER_TEMP/tools"
       - name: Scan - zizmor (network off)
         run: |
-          mkdir -p out
-          rc=0
-          trusted/scripts/run_offline.sh zizmor --offline --format sarif --no-exit-codes scan-src/.github/workflows > out/zizmor.sarif || rc=$?
-          python3 trusted/scripts/write_status.py out/status.json zizmor "$ZIZMOR_VERSION" "$rc" out/zizmor.sarif 0
-      - name: Upload raw results
-        if: always()
+          if [ -d scan-src/.github/workflows ]; then
+            trusted/scripts/run_tool.sh zizmor "$ZIZMOR_VERSION" 0 offline zizmor.sarif capture -- \
+              zizmor --offline --no-config --format sarif --no-exit-codes --persona regular scan-src/.github/workflows
+          else
+            echo '{"version":"2.1.0","runs":[]}' > /tmp/empty.sarif
+            TOOL_NOTE="no .github/workflows directory" trusted/scripts/run_tool.sh zizmor "$ZIZMOR_VERSION" 0 offline zizmor.sarif capture -- cat /tmp/empty.sarif
+          fi
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: raw-zizmor
-          path: out/
-          retention-days: 7
-          if-no-files-found: error
+        with: {name: raw-zizmor, path: out/, retention-days: 1, if-no-files-found: error}
 
   gitleaks:
+    needs: detect
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: read
     steps:
-      - name: Checkout trusted scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
-      - name: Checkout code under test
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: target
-          persist-credentials: false
-      - name: Prepare scan source
-        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
       - name: Bootstrap - install pinned gitleaks (network on)
         run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json gitleaks "$RUNNER_TEMP/tools"
-      - name: Scan - gitleaks (network off, values redacted)
+      - name: Scan - gitleaks (network off, secret values redacted at source)
         run: |
-          mkdir -p out
-          rc=0
-          trusted/scripts/run_offline.sh gitleaks dir scan-src --no-banner --redact --exit-code 0 --report-format json --report-path out/gitleaks.json || rc=$?
-          python3 trusted/scripts/write_status.py out/status.json gitleaks "$GITLEAKS_VERSION" "$rc" out/gitleaks.json 0
-      - name: Upload raw results
-        if: always()
+          mkdir -p "$RAW_DIR/gitleaks"
+          trusted/scripts/run_tool.sh gitleaks "$GITLEAKS_VERSION" 0 offline gitleaks.json file -- \
+            gitleaks dir scan-src --no-banner --redact=100 --exit-code 0 --config trusted/config/gitleaks.toml \
+              --ignore-gitleaks-allow --gitleaks-ignore-path "$RUNNER_TEMP/no-gitleaksignore" \
+              --report-format json --report-path "$RAW_DIR/gitleaks/gitleaks.json"
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: raw-gitleaks
-          path: out/
-          retention-days: 7
-          if-no-files-found: error
+        with: {name: raw-gitleaks, path: out/, retention-days: 1, if-no-files-found: error}
 
   osv-scanner:
+    needs: detect
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: read
     steps:
-      - name: Checkout trusted scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
-      - name: Checkout code under test
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: target
-          persist-credentials: false
-      - name: Prepare scan source
-        run: trusted/scripts/prepare_scan_src.sh target scan-src
-      - name: Bootstrap - install pinned osv-scanner (network on)
-        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json osv-scanner "$RUNNER_TEMP/tools"
-      - name: Bootstrap - download offline vulnerability databases (trusted synthetic project only)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install pinned osv-scanner and download offline DBs (network on)
         run: |
-          mkdir -p out
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json osv-scanner "$RUNNER_TEMP/tools"
           osv-scanner scan source --offline --download-offline-databases -r --format json trusted/config/osv-bootstrap > /dev/null || true
-          printf '{"downloaded_utc": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > out/osv-db.json
+          mkdir -p "$RAW_DIR/osv-scanner"
+          printf '{"source": "osv.dev offline databases", "downloaded_utc": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RAW_DIR/osv-scanner/intel.json"
       - name: Scan - osv-scanner (network off)
         run: |
-          rc=0
-          trusted/scripts/run_offline.sh osv-scanner scan source --offline -r --format json scan-src > out/osv-scanner.json 2> out/osv-scanner.stderr.txt || rc=$?
-          note=""
-          if [ "$rc" = "128" ]; then
-            # exit 128 = no supported package files found; that is a valid, empty result
-            echo '{"results": []}' > out/osv-scanner.json
-            note="no supported package files found"
-            rc=0
+          TOOL_NOTE="exit 128 means no supported package files; treated as an empty result" \
+          trusted/scripts/run_tool.sh osv-scanner "$OSV_SCANNER_VERSION" 0,1,128 offline osv-scanner.json capture -- \
+            osv-scanner scan source --offline --config trusted/config/osv-scanner.toml -r --format json scan-src
+          if [ ! -s "$RAW_DIR/osv-scanner/osv-scanner.json" ]; then
+            echo '{"results": []}' > "$RAW_DIR/osv-scanner/osv-scanner.json"
+            python3 - <<'EOF'
+          import json, os
+          p = os.path.join(os.environ["RAW_DIR"], "osv-scanner", "status.json")
+          d = json.load(open(p))
+          if d["exit_code"] == 128:
+              d["status"], d["problems"], d["note"] = "ok", [], "no supported package files found"
+          json.dump(d, open(p, "w"), indent=2)
+          EOF
           fi
-          python3 trusted/scripts/write_status.py out/status.json osv-scanner "$OSV_SCANNER_VERSION" "$rc" out/osv-scanner.json 0,1 "$note"
-      - name: Upload raw results
-        if: always()
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: raw-osv-scanner
-          path: out/
-          retention-days: 7
-          if-no-files-found: error
+        with: {name: raw-osv-scanner, path: out/, retention-days: 1, if-no-files-found: error}
 
   grype:
+    needs: detect
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: read
+    env:
+      GRYPE_DB_CACHE_DIR: ${{ github.workspace }}/grype-db
+      GRYPE_CHECK_FOR_APP_UPDATE: "false"
     steps:
-      - name: Checkout trusted scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
-      - name: Checkout code under test
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: target
-          persist-credentials: false
-      - name: Prepare scan source
-        run: trusted/scripts/prepare_scan_src.sh target scan-src
-      - name: Bootstrap - install pinned grype (network on)
-        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json grype "$RUNNER_TEMP/tools"
-      - name: Bootstrap - update vulnerability database (network on)
-        env:
-          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
-          GRYPE_CHECK_FOR_APP_UPDATE: "false"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install pinned grype and update its database (network on)
         run: |
-          mkdir -p out
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json grype "$RUNNER_TEMP/tools"
           grype db update
-          grype db status -o json > out/db-status.json
+          mkdir -p "$RAW_DIR/grype"
+          grype db status -o json > "$RAW_DIR/grype/intel.json"
       - name: Scan - grype (network off)
-        env:
-          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
-          GRYPE_DB_AUTO_UPDATE: "false"
-          GRYPE_CHECK_FOR_APP_UPDATE: "false"
         run: |
-          rc=0
-          trusted/scripts/run_offline.sh env "GRYPE_DB_CACHE_DIR=$GRYPE_DB_CACHE_DIR" GRYPE_DB_AUTO_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false \
-            grype dir:scan-src -o json --file out/grype.json || rc=$?
-          python3 trusted/scripts/write_status.py out/status.json grype "$GRYPE_VERSION" "$rc" out/grype.json 0
-      - name: Upload raw results
-        if: always()
+          trusted/scripts/run_tool.sh grype "$GRYPE_VERSION" 0 offline grype.json capture -- \
+            env "GRYPE_DB_CACHE_DIR=$GRYPE_DB_CACHE_DIR" GRYPE_DB_AUTO_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false \
+            grype dir:scan-src -o json
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: raw-grype
-          path: out/
-          retention-days: 7
-          if-no-files-found: error
+        with: {name: raw-grype, path: out/, retention-days: 1, if-no-files-found: error}
 
   syft:
+    needs: detect
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: read
     steps:
-      - name: Checkout trusted scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
-      - name: Checkout code under test
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: target
-          persist-credentials: false
-      - name: Prepare scan source
-        run: trusted/scripts/prepare_scan_src.sh target scan-src
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
       - name: Bootstrap - install pinned syft (network on)
         run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json syft "$RUNNER_TEMP/tools"
       - name: Scan - syft SBOM (network off)
         run: |
-          mkdir -p out
-          rc=0
-          trusted/scripts/run_offline.sh env SYFT_CHECK_FOR_APP_UPDATE=false \
-            syft dir:scan-src -o cyclonedx-json=out/cyclonedx.json -o spdx-json=out/spdx.json || rc=$?
-          python3 trusted/scripts/write_status.py out/status.json syft "$SYFT_VERSION" "$rc" out/cyclonedx.json 0
-      - name: Upload raw results
-        if: always()
+          mkdir -p "$RAW_DIR/syft"
+          trusted/scripts/run_tool.sh syft "$SYFT_VERSION" 0 offline cyclonedx.json file -- \
+            env SYFT_CHECK_FOR_APP_UPDATE=false syft dir:scan-src \
+            -o "cyclonedx-json=$RAW_DIR/syft/cyclonedx.json" -o "spdx-json=$RAW_DIR/syft/spdx.json"
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: raw-syft
-          path: out/
-          retention-days: 7
-          if-no-files-found: error
+        with: {name: raw-syft, path: out/, retention-days: 1, if-no-files-found: error}
 
-  report:
-    needs: [detect, egress-selftest, zizmor, gitleaks, osv-scanner, grype, syft]
-    if: ${{ always() }}
+  trivy:
+    # Vulnerability mode always; misconfiguration mode for IaC. Signature-verified binary.
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TRIVY_CACHE_DIR: ${{ github.workspace }}/trivy-cache
+      TRIVY_DISABLE_TELEMETRY: "true"
+      TRIVY_SKIP_VERSION_CHECK: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install cosign, verify the Trivy release signature, install Trivy (network on)
+        run: |
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json cosign "$RUNNER_TEMP/tools"
+          python3 trusted/scripts/verify_signed_release.py trusted/tools/tools.lock.json trivy "$RUNNER_TEMP/verify" "$RAW_DIR/trivy/signature.json"
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json trivy "$RUNNER_TEMP/tools"
+      - name: Bootstrap - download vulnerability DB and misconfiguration checks (network on)
+        run: |
+          "$RUNNER_TEMP/tools/trivy/trivy" fs --download-db-only --cache-dir "$TRIVY_CACHE_DIR" --quiet
+          # warm the misconfiguration check bundle using the trusted synthetic project only
+          "$RUNNER_TEMP/tools/trivy/trivy" fs --scanners misconfig --cache-dir "$TRIVY_CACHE_DIR" --skip-db-update --quiet --format json trusted/config/osv-bootstrap > /dev/null || true
+          python3 - <<'EOF'
+          import json, os, glob
+          meta = {}
+          for p in glob.glob(os.path.join(os.environ["TRIVY_CACHE_DIR"], "db", "metadata.json")):
+              meta = json.load(open(p))
+          os.makedirs(os.path.join(os.environ["RAW_DIR"], "trivy"), exist_ok=True)
+          json.dump(meta, open(os.path.join(os.environ["RAW_DIR"], "trivy", "intel.json"), "w"), indent=2)
+          EOF
+      - name: Scan - trivy vuln + misconfig (network off)
+        run: |
+          trusted/scripts/run_tool.sh trivy "$TRIVY_VERSION" 0 offline trivy.json capture -- \
+            trivy fs --cache-dir "$TRIVY_CACHE_DIR" --skip-db-update --skip-java-db-update --skip-check-update --offline-scan \
+              --scanners vuln,misconfig --format json --quiet scan-src
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-trivy, path: out/, retention-days: 1, if-no-files-found: error}
+
+  opengrep:
+    # Multi-language SAST with cross-function taint (Python, JS/TS/React, Go, Terraform, Dockerfile).
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - verify signature and install Opengrep + pinned rules (network on)
+        run: |
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json cosign "$RUNNER_TEMP/tools"
+          python3 trusted/scripts/verify_signed_release.py trusted/tools/tools.lock.json opengrep "$RUNNER_TEMP/verify" "$RAW_DIR/opengrep/signature.json"
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json opengrep "$RUNNER_TEMP/tools"
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json opengrep-rules "$RUNNER_TEMP/rules"
+      - name: Scan - opengrep (network off)
+        run: |
+          R="$(ls -d "$RUNNER_TEMP"/rules/opengrep-rules/opengrep-rules-*)"
+          cfg=()
+          for d in python javascript typescript go terraform dockerfile; do
+            [ -d "$R/$d" ] && cfg+=(--config "$R/$d")
+          done
+          cfg+=(--config trusted/policies/opengrep)
+          trusted/scripts/run_tool.sh opengrep "$OPENGREP_VERSION" 0,1 offline opengrep.json capture -- \
+            opengrep scan --json --quiet --taint-intrafile --disable-nosem "${cfg[@]}" \
+              --exclude node_modules --exclude cdk.out --exclude vendor scan-src
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-opengrep, path: out/, retention-days: 1, if-no-files-found: error}
+
+  # ----------------------------------------------------- IaC (when detected)
+  checkov:
+    needs: detect
+    if: needs.detect.outputs.iac == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install Checkov from hash-pinned lock (network on)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv-checkov"
+          "$RUNNER_TEMP/venv-checkov/bin/pip" install --quiet --require-hashes --no-deps -r trusted/tools/python/checkov.lock
+      - name: Scan - checkov (network off)
+        run: |
+          trusted/scripts/run_tool.sh checkov 3.4.14 0 offline checkov.json capture -- \
+            env BC_SKIP_MAPPING=TRUE CHECKOV_RUN_SCA_PACKAGE_SCAN_V2=false \
+            "$RUNNER_TEMP/venv-checkov/bin/checkov" -d scan-src --skip-download --soft-fail --compact --quiet \
+              --framework terraform cloudformation kubernetes dockerfile --output json \
+              --skip-path node_modules --skip-path tests/cases
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-checkov, path: out/, retention-days: 1, if-no-files-found: error}
+
+  kics:
+    needs: detect
+    if: needs.detect.outputs.iac == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - pull KICS image by pinned digest (network on)
+        run: |
+          IMG="$(python3 -c 'import json;print(json.load(open("trusted/tools/tools.lock.json"))["tools"]["kics"]["image"])')"
+          docker pull --quiet "$IMG"
+          echo "KICS_IMAGE=$IMG" >> "$GITHUB_ENV"
+          mkdir -p "$RAW_DIR/kics" && chmod 0777 "$RAW_DIR/kics"
+      - name: Scan - KICS (container with --network none, read-only, no capabilities)
+        run: |
+          trusted/scripts/run_tool.sh kics 2.2.1 0 container kics.json file -- \
+            docker run --rm --network none --read-only --tmpfs /tmp:rw,size=512m --cap-drop ALL \
+              --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+              -v "$PWD/scan-src:/path:ro" -v "$PWD/$RAW_DIR/kics:/out" "$KICS_IMAGE" \
+              scan -p /path -o /out --output-name kics --report-formats json \
+              --disable-full-descriptions --ignore-on-exit results --no-progress --silent \
+              --exclude-paths /path/tests/cases,/path/node_modules
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-kics, path: out/, retention-days: 1, if-no-files-found: error}
+
+  tflint:
+    needs: detect
+    if: needs.detect.outputs.terraform == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install pinned tflint (network on)
+        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json tflint "$RUNNER_TEMP/tools"
+      - name: Scan - tflint built-in rules (network off)
+        run: |
+          trusted/scripts/run_tool.sh tflint "$TFLINT_VERSION" 0,2,3 offline tflint.json capture -- \
+            tflint --chdir=scan-src --recursive --config="$PWD/trusted/config/tflint.hcl" --format=json --force
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-tflint, path: out/, retention-days: 1, if-no-files-found: error}
+
+  cloudformation:
+    needs: detect
+    if: needs.detect.outputs.cfn == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install cfn-lint (hash-pinned), cfn-guard and AWS Guard rules (network on)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv-cfnlint"
+          "$RUNNER_TEMP/venv-cfnlint/bin/pip" install --quiet --require-hashes --no-deps -r trusted/tools/python/cfn-lint.lock
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json cfn-guard "$RUNNER_TEMP/tools"
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json aws-guard-rules "$RUNNER_TEMP/rules"
+      - name: Scan - cfn-lint and cfn-guard (network off)
+        run: |
+          mapfile -t files < <(python3 trusted/scripts/list_targets.py work/detect.json cfn-files)
+          args=(); for f in "${files[@]}"; do args+=("scan-src/$f"); done
+          RULES="$RUNNER_TEMP/rules/aws-guard-rules/output/wa-Security-Pillar.guard"
+          if [ "${#args[@]}" -eq 0 ]; then
+            echo '[]' > /tmp/empty.json
+            TOOL_NOTE="no CloudFormation templates (CDK app without committed cdk.out)" trusted/scripts/run_tool.sh cfn-lint 1.61.0 0 offline cfn-lint.json capture -- cat /tmp/empty.json
+            echo '{"version":"2.1.0","runs":[]}' > /tmp/empty.sarif
+            TOOL_NOTE="no CloudFormation templates" trusted/scripts/run_tool.sh cfn-guard "$CFN_GUARD_VERSION" 0 offline cfn-guard.sarif capture -- cat /tmp/empty.sarif
+          else
+            trusted/scripts/run_tool.sh cfn-lint 1.61.0 0,2,4,6,8,10,12,14 offline cfn-lint.json capture -- \
+              "$RUNNER_TEMP/venv-cfnlint/bin/cfn-lint" --format json -- "${args[@]}"
+            dargs=(); for f in "${args[@]}"; do dargs+=(--data "$f"); done
+            trusted/scripts/run_tool.sh cfn-guard "$CFN_GUARD_VERSION" 0,19 offline cfn-guard.sarif capture -- \
+              cfn-guard validate --rules "$RULES" "${dargs[@]}" --output-format sarif --show-summary none
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-cloudformation, path: out/, retention-days: 1, if-no-files-found: error}
+
+  kubescape:
+    needs: detect
+    if: needs.detect.outputs.kubernetes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install pinned kubescape and download frameworks (network on)
+        run: |
+          python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json kubescape "$RUNNER_TEMP/tools"
+          kubescape download artifacts --output "$RUNNER_TEMP/ks-artifacts"
+      - name: Scan - kubescape NSA + MITRE + CIS-aligned controls (network off)
+        run: |
+          mapfile -t files < <(python3 trusted/scripts/list_targets.py work/detect.json k8s-files)
+          args=(); for f in "${files[@]}"; do args+=("scan-src/$f"); done
+          trusted/scripts/run_tool.sh kubescape "$KUBESCAPE_VERSION" 0 offline kubescape.sarif file -- \
+            kubescape scan "${args[@]}" --use-artifacts-from "$RUNNER_TEMP/ks-artifacts" --keep-local \
+              --format sarif --output "$RAW_DIR/kubescape/kubescape.sarif"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-kubescape, path: out/, retention-days: 1, if-no-files-found: error}
+
+  conftest:
+    needs: detect
+    if: needs.detect.outputs.terraform == 'true' || needs.detect.outputs.kubernetes == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
     steps:
-      - name: Checkout trusted scripts and policy
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install pinned conftest (network on)
+        run: python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json conftest "$RUNNER_TEMP/tools"
+      - name: Scan - conftest with our own Rego policies (network off)
+        run: |
+          mapfile -t files < <(python3 trusted/scripts/list_targets.py work/detect.json iac-policy-files)
+          args=(); for f in "${files[@]}"; do args+=("scan-src/$f"); done
+          trusted/scripts/run_tool.sh conftest "$CONFTEST_VERSION" 0,1 offline conftest.json capture -- \
+            conftest test --no-color --all-namespaces --output json \
+              --policy trusted/policies/conftest/terraform --policy trusted/policies/conftest/kubernetes "${args[@]}"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-conftest, path: out/, retention-days: 1, if-no-files-found: error}
+
+  # ------------------------------------------------------ application stacks
+  python:
+    needs: detect
+    if: needs.detect.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install Bandit and pip-audit from hash-pinned locks (network on)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv-bandit"
+          "$RUNNER_TEMP/venv-bandit/bin/pip" install --quiet --require-hashes --no-deps -r trusted/tools/python/bandit.lock
+          python3 -m venv "$RUNNER_TEMP/venv-pipaudit"
+          "$RUNNER_TEMP/venv-pipaudit/bin/pip" install --quiet --require-hashes --no-deps -r trusted/tools/python/pip-audit.lock
+      - name: Scan - bandit (network off)
+        run: |
+          mkdir -p "$RAW_DIR/bandit"
+          trusted/scripts/run_tool.sh bandit 1.9.4 0 offline bandit.json file -- \
+            "$RUNNER_TEMP/venv-bandit/bin/bandit" -r scan-src -f json -o "$RAW_DIR/bandit/bandit.json" --exit-zero -q --ignore-nosec \
+              -x scan-src/node_modules,scan-src/tests/cases
+      - name: Scan - pip-audit (network ON - queries the PyPI advisory service; no secrets in this job)
+        run: |
+          mapfile -t files < <(python3 trusted/scripts/list_targets.py work/detect.json requirements)
+          mkdir -p "$RUNNER_TEMP/pa"; targets=(); i=0
+          for f in "${files[@]}"; do
+            i=$((i+1))
+            "$RUNNER_TEMP/venv-pipaudit/bin/pip-audit" -r "scan-src/$f" --no-deps --disable-pip --progress-spinner off \
+              --format json -o "$RUNNER_TEMP/pa/$i.json" || true
+            targets+=("$f=$RUNNER_TEMP/pa/$i.json")
+          done
+          TOOL_NOTE="${#files[@]} requirements file(s); vulnerability lookups need network" \
+          trusted/scripts/run_tool.sh pip-audit 2.10.1 0 online pip-audit.json file -- \
+            python3 trusted/scripts/envelope.py "$RAW_DIR/pip-audit/pip-audit.json" pip-audit "${targets[@]}"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-python, path: out/, retention-days: 1, if-no-files-found: error}
+
+  pysa:
+    needs: detect
+    if: needs.detect.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install Pysa (pyre-check + pyrefly) from hash-pinned lock (network on)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv-pysa"
+          "$RUNNER_TEMP/venv-pysa/bin/pip" install --quiet --require-hashes --no-deps -r trusted/tools/python/pyre-check.lock
+      - name: Scan - Pysa taint analysis (network off)
+        run: |
+          V="$RUNNER_TEMP/venv-pysa"; LIB="$V/lib/pyre_check"; W="$PWD/pysa-work"
+          mkdir -p "$W"; cd "$W"
+          printf 'python-version = "3.12"\npython-platform = "linux"\nproject-includes = ["%s"]\nsearch-path = ["%s", "%s"]\n' \
+            "$GITHUB_WORKSPACE/scan-src" "$GITHUB_WORKSPACE/scan-src" "$GITHUB_WORKSPACE/trusted/policies/pysa/stubs" > pyrefly.toml
+          printf '{"source_directories": ["%s"], "taint_models_path": ["%s"], "exclude": [".*/node_modules/.*", ".*/cdk.out/.*"]}\n' \
+            "$GITHUB_WORKSPACE/scan-src" "$W/models" > .pyre_configuration
+          export PATH="$V/bin:$PATH"
+          "$GITHUB_WORKSPACE/trusted/scripts/run_offline.sh" python3 "$GITHUB_WORKSPACE/trusted/scripts/pysa_prune_models.py" \
+            "$LIB" "$GITHUB_WORKSPACE/trusted/policies/pysa/models" "$W/models" \
+            "[\"pyre\",\"--noninteractive\",\"analyze\",\"--save-results-to\",\"$W/verify\"]"
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p "$RAW_DIR/pysa"; cp "$W/models/pruned.json" "$RAW_DIR/pysa/pruned-models.json"
+          ( cd "$W" && "$GITHUB_WORKSPACE/trusted/scripts/run_tool.sh" pysa 0.10.0 0 offline taint-output.json file -- \
+              pyre --noninteractive analyze --save-results-to "$W/results" )
+          # run_tool writes relative to cwd; bring the result next to its status
+          mv "$W/out/Report/raw/pysa/"* "$RAW_DIR/pysa/" 2>/dev/null || true
+          cp "$W/results/taint-output.json" "$RAW_DIR/pysa/taint-output.json" 2>/dev/null || true
+          RAW_DIR="$RAW_DIR" python3 - <<'EOF'
+          import json, os, sys
+          sys.path.insert(0, "trusted/scripts")
+          from common import load_json_any
+          d = os.path.join(os.environ["RAW_DIR"], "pysa")
+          st = json.load(open(os.path.join(d, "status.json")))
+          p = os.path.join(d, "taint-output.json")
+          if os.path.isfile(p):
+              try:
+                  load_json_any(p)
+                  if st["exit_code"] == 0:
+                      st["status"], st["problems"] = "ok", []
+              except ValueError as exc:
+                  st["status"], st["problems"] = "failed", ["taint output invalid: %s" % exc]
+          json.dump(st, open(os.path.join(d, "status.json"), "w"), indent=2)
+          print("pysa status:", st["status"], st["problems"])
+          EOF
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-pysa, path: out/, retention-days: 1, if-no-files-found: error}
+
+  javascript:
+    needs: detect
+    if: needs.detect.outputs.javascript == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - name: Bootstrap - install trusted ESLint toolchain (npm ci --ignore-scripts, integrity-checked)
+        run: |
+          mkdir -p "$RUNNER_TEMP/eslint"
+          cp trusted/tools/js/package.json trusted/tools/js/package-lock.json trusted/tools/js/eslint.config.js "$RUNNER_TEMP/eslint/"
+          ( cd "$RUNNER_TEMP/eslint" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error )
+      - name: Scan - ESLint security rules (network off; config from trusted checkout only)
+        run: |
+          trusted/scripts/run_tool.sh eslint 9.39.5 0,1 offline eslint.json capture -- \
+            "$RUNNER_TEMP/eslint/node_modules/.bin/eslint" --no-config-lookup -c "$RUNNER_TEMP/eslint/eslint.config.js" \
+              -f json --no-inline-config --no-error-on-unmatched-pattern --no-warn-ignored \
+              --ignore-pattern 'tests/cases/**' "scan-src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"
+      - name: Scan - npm audit (network ON - queries the npm advisory API; lockfile only, no install, no scripts)
+        run: |
+          mapfile -t files < <(python3 trusted/scripts/list_targets.py work/detect.json npm-locks)
+          targets=(); i=0
+          for f in "${files[@]}"; do
+            i=$((i+1)); d="$RUNNER_TEMP/na/$i"; mkdir -p "$d"
+            cp "scan-src/$f" "$d/package-lock.json"
+            pj="scan-src/$(dirname "$f")/package.json"; [ -f "$pj" ] && cp "$pj" "$d/package.json"
+            ( cd "$d" && npm audit --package-lock-only --json --registry=https://registry.npmjs.org/ --userconfig /dev/null > audit.json || true )
+            targets+=("$f=$d/audit.json")
+          done
+          TOOL_NOTE="${#files[@]} package-lock.json file(s); advisory lookups need network" \
+          trusted/scripts/run_tool.sh npm-audit "$(npm --version)" 0 online npm-audit.json file -- \
+            python3 trusted/scripts/envelope.py "$RAW_DIR/npm-audit/npm-audit.json" npm-audit "${targets[@]}"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-javascript, path: out/, retention-days: 1, if-no-files-found: error}
+
+  go:
+    needs: detect
+    if: needs.detect.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: "0"
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - uses: ./trusted/.github/actions/prepare-scan
+        with: {scan-test-cases: "${{ env.SCAN_TEST_CASES }}"}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: "1.27.4", cache: false}
+      - name: Bootstrap - install pinned Go scanners, Go vuln DB, module sources (network on)
+        run: |
+          export GOBIN="$RUNNER_TEMP/gobin"
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          echo "$GOBIN" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/vulndb" "$RAW_DIR/govulncheck"
+          curl -sSfL --proto '=https' -o "$RUNNER_TEMP/vulndb.zip" https://vuln.go.dev/vulndb.zip
+          ( cd "$RUNNER_TEMP/vulndb" && unzip -q ../vulndb.zip )
+          printf '{"source": "vuln.go.dev/vulndb.zip", "downloaded_utc": "%s", "sha256": "%s"}\n' \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(sha256sum "$RUNNER_TEMP/vulndb.zip" | cut -d' ' -f1)" > "$RAW_DIR/govulncheck/intel.json"
+          # Download module sources only (no build, no code execution). GOTOOLCHAIN=local blocks toolchain downloads.
+          mapfile -t mods < <(python3 trusted/scripts/list_targets.py work/detect.json go-modules)
+          for m in "${mods[@]}"; do ( cd "scan-src/$m" && go mod download ) || echo "module download failed for $m"; done
+      - name: Scan - govulncheck, gosec, staticcheck (network off)
+        run: |
+          mapfile -t mods < <(python3 trusted/scripts/list_targets.py work/detect.json go-modules)
+          gv=(); gs=(); sc=(); i=0
+          for m in "${mods[@]}"; do
+            i=$((i+1)); o="$RUNNER_TEMP/go/$i"; mkdir -p "$o"
+            ( cd "scan-src/$m" && "$GITHUB_WORKSPACE/trusted/scripts/run_offline.sh" env GOPROXY=off GOFLAGS=-mod=readonly \
+                govulncheck -db "file://$RUNNER_TEMP/vulndb" -format json ./... > "$o/govulncheck.json" 2> "$o/govulncheck.err" || true )
+            ( cd "scan-src/$m" && "$GITHUB_WORKSPACE/trusted/scripts/run_offline.sh" env GOPROXY=off \
+                gosec -quiet -no-fail -nosec -fmt json -out "$o/gosec.json" ./... 2> "$o/gosec.err" || true )
+            ( cd "scan-src/$m" && "$GITHUB_WORKSPACE/trusted/scripts/run_offline.sh" env GOPROXY=off \
+                staticcheck -f json ./... > "$o/staticcheck.json" 2> "$o/staticcheck.err" || true )
+            [ -s "$o/staticcheck.json" ] || echo '[]' > "$o/staticcheck.json"
+            gv+=("$m=$o/govulncheck.json"); gs+=("$m=$o/gosec.json"); sc+=("$m=$o/staticcheck.json")
+          done
+          TOOL_NOTE="${#mods[@]} Go module(s); symbol-level reachability" trusted/scripts/run_tool.sh govulncheck v1.10.0 0 offline govulncheck.json file -- \
+            python3 trusted/scripts/envelope.py "$RAW_DIR/govulncheck/govulncheck.json" govulncheck "${gv[@]}"
+          trusted/scripts/run_tool.sh gosec v2.30.0 0 offline gosec.json file -- \
+            python3 trusted/scripts/envelope.py "$RAW_DIR/gosec/gosec.json" gosec "${gs[@]}"
+          trusted/scripts/run_tool.sh staticcheck 2026.2.2 0 offline staticcheck.json file -- \
+            python3 trusted/scripts/envelope.py "$RAW_DIR/staticcheck/staticcheck.json" staticcheck "${sc[@]}"
+          for t in govulncheck gosec staticcheck; do cat "$RUNNER_TEMP"/go/*/$t.err 2>/dev/null | tail -c 4000 >> "$RAW_DIR/$t/stderr.txt" || true; done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-go, path: out/, retention-days: 1, if-no-files-found: error}
+
+  # ------------------------------------------------------------------ report
+  report:
+    needs: [detect, egress-selftest, zizmor, gitleaks, osv-scanner, grype, syft, trivy, opengrep,
+            checkov, kics, tflint, cloudformation, kubescape, conftest, python, pysa, javascript, go]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted scripts, policy, baseline and suppressions
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
+      - name: Checkout code under test (read as data, for code snippets only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ github.sha }}", path: target, persist-credentials: false}
       - name: Download raw scanner results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: raw-*
-          path: raw
-      - name: Normalize, compare, evaluate, report
+        with: {pattern: raw-*, path: stage, merge-multiple: true}
+      - name: Normalize, enrich, compare, analyze, evaluate, write report.md
         env:
-          TARGET_SHA: ${{ github.sha }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          TARGET_DIR: target
         run: |
-          mkdir -p work
-          python3 trusted/scripts/normalize_findings.py raw trusted/config/policy.json work/findings.json
-          python3 trusted/scripts/compare_baseline.py work/findings.json trusted/config/baseline.json work/baseline.json
-          python3 trusted/scripts/evaluate_policy.py work/findings.json trusted/config/policy.json trusted/config/suppressions.json work/verdict.json
-          python3 trusted/scripts/build_report.py work/findings.json work/verdict.json raw trusted/config/policy.json trusted/config/suppressions.json security-report
-          cat security-report/00-summary.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload security report
+          R=gen/Report; mkdir -p "$R"
+          python3 trusted/scripts/normalize_findings.py stage/Report/raw trusted/config/policy.json "$R/findings.json"
+          python3 trusted/scripts/compare_baseline.py "$R/findings.json" trusted/config/baseline.json "$R/baseline-comparison.json"
+          python3 trusted/scripts/analyze_attack_paths.py "$R/findings.json" "$R/attack-paths.json"
+          python3 trusted/scripts/evaluate_policy.py "$R/findings.json" trusted/config/policy.json trusted/config/suppressions.json "$R/verdict.json"
+          python3 trusted/scripts/build_report.py "$R" stage/Report/raw target trusted
+          python3 trusted/scripts/build_summary.py "$R" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload report part
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: raw-zz-report, path: gen/, retention-days: 1, if-no-files-found: error}
+      - name: Merge everything into ONE artifact (security-report) and delete the parts
+        if: always()
+        uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-report
-          path: security-report/
+          pattern: raw-*
+          separate-directories: false
+          delete-merged: true
           retention-days: 7
-          if-no-files-found: error
 
+  # -------------------------------------------------------------------- gate
   security-gate:
     # The ONE required status check.
-    needs: [detect, egress-selftest, zizmor, gitleaks, osv-scanner, grype, syft, report]
+    needs: [detect, egress-selftest, zizmor, gitleaks, osv-scanner, grype, syft, trivy, opengrep,
+            checkov, kics, tflint, cloudformation, kubescape, conftest, python, pysa, javascript, go, report]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
     steps:
-      - name: Checkout trusted scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
       - name: Download report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: security-report
-          path: report
+        with: {name: security-report, path: report}
         continue-on-error: true
-      - name: Evaluate gate
+      - name: Evaluate gate (fails closed)
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 trusted/scripts/gate.py report/normalized/verdict.json
+          DETECT_JSON: ${{ toJSON(needs.detect.outputs) }}
+        run: python3 trusted/scripts/gate.py report/Report/verdict.json

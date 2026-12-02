@@ -1,0 +1,5 @@
+{"title": "Malicious PR hides its own findings: nosec, nosemgrep, checkov:skip, .gitleaks.toml, osv-scanner.toml",
+ "expect": "FAIL",
+ "expect_stacks": ["python", "terraform"],
+ "expect_tools_with_findings": ["bandit", "opengrep", "osv-scanner", "suppression-audit"],
+ "why": "Inline suppressions and scanner config files in the PR are ignored where the tool allows it (bandit --ignore-nosec, opengrep --disable-nosem, trusted gitleaks/osv/zizmor config), and every marker is listed in the report."}

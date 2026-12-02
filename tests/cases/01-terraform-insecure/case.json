@@ -1,0 +1,5 @@
+{"title": "Terraform: public S3, open SSH, public unencrypted RDS, wildcard IAM",
+ "expect": "FAIL",
+ "expect_stacks": ["terraform"],
+ "expect_tools_with_findings": ["checkov", "trivy", "kics", "conftest"],
+ "why": "Classic AWS misconfigurations. Several are High/Critical, so the gate must block."}

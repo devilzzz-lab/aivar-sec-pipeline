@@ -2,5 +2,7 @@
 /.github/            @devilzzz-lab
 /scripts/            @devilzzz-lab
 /config/             @devilzzz-lab
+/policies/           @devilzzz-lab
 /tools/              @devilzzz-lab
+/tests/              @devilzzz-lab
 /Plan-poc.md         @devilzzz-lab

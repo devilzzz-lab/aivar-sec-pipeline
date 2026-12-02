@@ -1,0 +1,4 @@
+{"title": "Kubernetes: hardened non-root workload with limits",
+ "expect": "PASS_OR_WARN",
+ "expect_stacks": ["kubernetes"],
+ "why": "Negative fixture for Kubernetes scanners."}

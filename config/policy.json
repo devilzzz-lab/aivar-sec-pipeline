@@ -1,44 +1,249 @@
 {
-  "schema": 1,
-  "policy_version": "0.1.0",
-  "description": "Gate policy for the POC. Read from the TRUSTED checkout (base branch on PRs), never from the PR.",
+  "schema": 2,
+  "policy_version": "0.3.0",
+  "description": "Gate policy for the POC. Always read from the TRUSTED checkout (base commit on PRs), never from the PR.",
   "tools": {
-    "zizmor":      {"required": true, "mode": "block", "category": "WORKFLOW"},
-    "gitleaks":    {"required": true, "mode": "block", "category": "SECRETS"},
-    "osv-scanner": {"required": true, "mode": "block", "category": "SCA"},
-    "grype":       {"required": true, "mode": "block", "category": "SCA"},
-    "syft":        {"required": true, "mode": "block", "category": "SBOM"}
+    "zizmor": {
+      "category": "WORKFLOW",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "GitHub Actions workflow security"
+    },
+    "gitleaks": {
+      "category": "SECRETS",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Hardcoded secrets"
+    },
+    "osv-scanner": {
+      "category": "SCA",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Dependency vulnerabilities (OSV.dev)"
+    },
+    "grype": {
+      "category": "SCA",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Dependency vulnerabilities (Grype DB, KEV, EPSS)"
+    },
+    "trivy": {
+      "category": "MIXED",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Dependency vulnerabilities and IaC misconfiguration"
+    },
+    "syft": {
+      "category": "SBOM",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Software bill of materials"
+    },
+    "opengrep": {
+      "category": "CODE",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Multi-language SAST with taint tracking"
+    },
+    "checkov": {
+      "category": "IAC",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "IaC misconfiguration (1000+ policies)"
+    },
+    "kics": {
+      "category": "IAC",
+      "mode": "block",
+      "network": "container",
+      "purpose": "IaC misconfiguration (independent query set)"
+    },
+    "tflint": {
+      "category": "IAC",
+      "mode": "warn",
+      "network": "offline",
+      "purpose": "Terraform correctness"
+    },
+    "cfn-lint": {
+      "category": "IAC",
+      "mode": "warn",
+      "network": "offline",
+      "purpose": "CloudFormation template validity"
+    },
+    "cfn-guard": {
+      "category": "IAC",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "AWS Well-Architected Security Pillar rules"
+    },
+    "kubescape": {
+      "category": "IAC",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Kubernetes posture (NSA, MITRE ATT&CK)"
+    },
+    "conftest": {
+      "category": "IAC",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Our own Rego policies"
+    },
+    "bandit": {
+      "category": "CODE",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Python security checks"
+    },
+    "pysa": {
+      "category": "CODE",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Python interprocedural taint analysis"
+    },
+    "pip-audit": {
+      "category": "SCA",
+      "mode": "block",
+      "network": "online",
+      "purpose": "Python dependency cross-check (PyPI advisories)"
+    },
+    "eslint": {
+      "category": "CODE",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "JavaScript/TypeScript/React security rules"
+    },
+    "npm-audit": {
+      "category": "SCA",
+      "mode": "block",
+      "network": "online",
+      "purpose": "npm dependency cross-check"
+    },
+    "govulncheck": {
+      "category": "SCA",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Go vulnerabilities with call-graph reachability"
+    },
+    "gosec": {
+      "category": "CODE",
+      "mode": "block",
+      "network": "offline",
+      "purpose": "Go security checks with taint"
+    },
+    "staticcheck": {
+      "category": "CODE",
+      "mode": "warn",
+      "network": "offline",
+      "purpose": "Go correctness"
+    },
+    "suppression-audit": {
+      "category": "GOVERNANCE",
+      "mode": "warn",
+      "network": "offline",
+      "purpose": "Scanner suppressions and scanner config controlled by the PR"
+    }
   },
-  "checks": {
-    "egress_selftest": {"required": true}
+  "always_required": [
+    "zizmor",
+    "gitleaks",
+    "osv-scanner",
+    "grype",
+    "trivy",
+    "syft",
+    "opengrep",
+    "suppression-audit"
+  ],
+  "stack_required": {
+    "terraform": [
+      "checkov",
+      "trivy",
+      "kics",
+      "tflint",
+      "conftest",
+      "opengrep"
+    ],
+    "cloudformation": [
+      "cfn-lint",
+      "cfn-guard",
+      "checkov",
+      "trivy",
+      "kics"
+    ],
+    "cdk": [
+      "cfn-lint",
+      "cfn-guard"
+    ],
+    "kubernetes": [
+      "kubescape",
+      "checkov",
+      "trivy",
+      "kics",
+      "conftest"
+    ],
+    "docker": [
+      "checkov",
+      "trivy",
+      "kics"
+    ],
+    "python": [
+      "bandit",
+      "pysa",
+      "pip-audit",
+      "opengrep"
+    ],
+    "javascript": [
+      "eslint",
+      "npm-audit",
+      "opengrep"
+    ],
+    "go": [
+      "govulncheck",
+      "gosec",
+      "staticcheck",
+      "opengrep"
+    ],
+    "github_actions": [
+      "zizmor"
+    ]
   },
-  "stack_scanners": {
-    "_comment": "Scanners planned per stack. implemented=false means Phase 2/3 has not built it yet. A detected stack with an unimplemented scanner is reported as a COVERAGE GAP (warn), never as a clean scan.",
-    "terraform":      {"scanners": ["checkov", "trivy-config", "kics", "tflint"], "implemented": false, "gap_mode": "warn"},
-    "cloudformation": {"scanners": ["cfn-lint", "cfn-guard", "checkov", "trivy-config", "kics"], "implemented": false, "gap_mode": "warn"},
-    "cdk":            {"scanners": ["cdk-synth+cfn-scanners"], "implemented": false, "gap_mode": "warn"},
-    "kubernetes":     {"scanners": ["kubescape", "checkov", "trivy-config", "kics", "conftest"], "implemented": false, "gap_mode": "warn"},
-    "helm":           {"scanners": ["helm-template+kubernetes-scanners"], "implemented": false, "gap_mode": "warn"},
-    "kustomize":      {"scanners": ["kustomize-build+kubernetes-scanners"], "implemented": false, "gap_mode": "warn"},
-    "docker":         {"scanners": ["checkov", "trivy-config"], "implemented": false, "gap_mode": "warn"},
-    "python":         {"scanners": ["bandit", "pysa", "pip-audit"], "implemented": false, "gap_mode": "warn"},
-    "javascript":     {"scanners": ["eslint-plugin-security", "npm-audit"], "implemented": false, "gap_mode": "warn"},
-    "go":             {"scanners": ["govulncheck", "gosec", "staticcheck"], "implemented": false, "gap_mode": "warn"}
+  "not_implemented": {
+    "helm": {
+      "mode": "warn",
+      "reason": "Charts are not rendered yet (helm template); raw templates are only partly covered by Checkov/KICS/Trivy."
+    },
+    "kustomize": {
+      "mode": "warn",
+      "reason": "Overlays are not built yet (kustomize build); base manifests are scanned as plain Kubernetes YAML."
+    }
   },
   "blocking": {
-    "block_new_severities": ["CRITICAL"],
-    "block_new_high_when_fix_available": true,
-    "block_kev": true,
-    "block_secrets": true,
-    "block_workflow_severities": ["HIGH", "CRITICAL"]
+    "secrets": true,
+    "kev": true,
+    "sca_new_severities": [
+      "CRITICAL"
+    ],
+    "sca_new_high_when_fix_available": true,
+    "workflow_severities": [
+      "CRITICAL",
+      "HIGH"
+    ],
+    "iac_new_severities": [
+      "CRITICAL",
+      "HIGH"
+    ],
+    "code_new_severities": [
+      "CRITICAL",
+      "HIGH"
+    ],
+    "code_min_confidence": "MEDIUM",
+    "attack_path_confirmed": true,
+    "governance_block": false
   },
   "intelligence": {
-    "grype_db_max_age_days": 5
+    "grype_db_max_age_days": 5,
+    "trivy_db_max_age_days": 5
   },
   "suppressions": {
     "max_lifetime_days": 90,
-    "require_owner": true,
-    "require_approver_different_from_owner": true,
-    "require_reason": true
+    "require_approver_different_from_owner": true
   }
 }

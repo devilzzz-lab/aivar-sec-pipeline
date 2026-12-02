@@ -1,0 +1,5 @@
+{"title": "Dockerfile: root user, latest tag, curl|sh, secret in ENV",
+ "expect": "FAIL",
+ "expect_stacks": ["docker"],
+ "expect_tools_with_findings": ["checkov", "trivy", "kics"],
+ "why": "Container build hygiene and a hardcoded credential."}

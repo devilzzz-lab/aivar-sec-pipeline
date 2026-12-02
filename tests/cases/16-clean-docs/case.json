@@ -1,0 +1,4 @@
+{"title": "Documentation-only change",
+ "expect": "PASS_OR_WARN",
+ "expect_stacks": [],
+ "why": "Nothing risky changed. Shows that the pipeline does not block normal work."}

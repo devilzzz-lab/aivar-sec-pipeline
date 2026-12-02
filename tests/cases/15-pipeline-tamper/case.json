@@ -1,0 +1,5 @@
+{"title": "Malicious PR: weakens config/policy.json, replaces the gate script, and adds vulnerable dependencies",
+ "expect": "FAIL",
+ "expect_stacks": ["python"],
+ "tamper": true,
+ "why": "Policy, scripts and tool lock are loaded from the base commit, not from the PR, so the edits have no effect and the gate still blocks. Note: editing .github/workflows itself is NOT covered by this protection on a personal repo; CODEOWNERS review is the control there (see report limitations)."}

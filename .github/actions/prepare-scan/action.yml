@@ -1,0 +1,31 @@
+name: prepare-scan
+description: >-
+  Check out the code under test (read-only, no credentials) next to the trusted
+  checkout and build a clean scan directory. Loaded from the TRUSTED checkout path
+  (./trusted/.github/actions/prepare-scan), so a PR cannot change it.
+  zizmor's low-severity "self-repository" note suggests "$/..." syntax; that would
+  load this action from the PR's own commit, which is exactly what we must avoid.
+inputs:
+  scan-test-cases:
+    description: "'true' to include tests/cases (manual self-test only)"
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Checkout code under test
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.sha }}
+        path: target
+        persist-credentials: false
+    - name: Prepare scan source and detection
+      shell: bash
+      env:
+        SCAN_TEST_CASES: ${{ inputs.scan-test-cases }}
+      run: |
+        trusted/scripts/prepare_scan_src.sh target scan-src
+        excl=()
+        if [ "$SCAN_TEST_CASES" != "true" ]; then excl=(--exclude tests/cases); fi
+        mkdir -p work
+        python3 trusted/scripts/detect_stacks.py scan-src work/detect.json "${excl[@]}" > /dev/null

@@ -1,0 +1,13 @@
+{
+ "title": "Hardcoded secrets: database password, API token, JWT and a private key",
+ "expect": "FAIL",
+ "expect_stacks": [
+  "python"
+ ],
+ "expect_tools_with_findings": [
+  "gitleaks"
+ ],
+ "encoded_files": true,
+ "bypass_local_hooks": true,
+ "why": "Synthetic, randomly generated credentials that work nowhere. Files are stored as REVERSED base64 (files.rb64/) so no secret scanner (including base64-decoding ones) flags them on main; the runner restores them only on the test branch. The report must show where each secret is but never its value."
+}

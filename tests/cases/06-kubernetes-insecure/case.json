@@ -1,0 +1,5 @@
+{"title": "Kubernetes: privileged root container, hostPath /, hostNetwork, public LoadBalancer",
+ "expect": "FAIL",
+ "expect_stacks": ["kubernetes"],
+ "expect_tools_with_findings": ["kubescape", "checkov", "trivy", "kics", "conftest"],
+ "why": "Container-escape configuration. Combined with a public LoadBalancer it forms an attack path."}

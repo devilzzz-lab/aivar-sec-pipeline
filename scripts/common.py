@@ -20,6 +20,32 @@ def load_json(path, default=None):
         raise ValueError("invalid JSON in %s: %s" % (path, exc))
 
 
+def load_json_any(path):
+    """One JSON document, or a stream of concatenated / newline-separated documents
+    (returned as a list). Raises ValueError if neither."""
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    dec = json.JSONDecoder()
+    idx, docs = 0, []
+    while True:
+        while idx < len(text) and text[idx] in " \t\r\n":
+            idx += 1
+        if idx >= len(text):
+            break
+        try:
+            obj, idx = dec.raw_decode(text, idx)
+        except ValueError as exc:
+            raise ValueError("invalid JSON in %s: %s" % (path, exc))
+        docs.append(obj)
+    if not docs:
+        raise ValueError("no JSON documents in %s" % path)
+    return docs
+
+
 def write_json(path, data):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:

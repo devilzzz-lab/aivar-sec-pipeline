@@ -1,0 +1,5 @@
+{"title": "React app: XSS via dangerouslySetInnerHTML, eval, javascript: URLs, vulnerable lodash/axios",
+ "expect": "FAIL",
+ "expect_stacks": ["javascript"],
+ "expect_tools_with_findings": ["eslint", "opengrep", "npm-audit", "osv-scanner", "grype"],
+ "why": "Client-side injection sinks plus dependencies with known CVEs."}

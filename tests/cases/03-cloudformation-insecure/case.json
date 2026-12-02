@@ -1,0 +1,5 @@
+{"title": "CloudFormation: public bucket, open security group, wildcard IAM, public unencrypted RDS",
+ "expect": "FAIL",
+ "expect_stacks": ["cloudformation"],
+ "expect_tools_with_findings": ["cfn-lint", "cfn-guard", "checkov", "trivy", "kics"],
+ "why": "CloudFormation version of the classic AWS misconfigurations."}

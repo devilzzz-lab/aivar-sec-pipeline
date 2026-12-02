@@ -1,0 +1,5 @@
+{"title": "Monorepo: every stack together (Terraform, CloudFormation, CDK, Kubernetes, Docker, Python, React, Go)",
+ "expect": "FAIL",
+ "expect_stacks": ["terraform", "cloudformation", "cdk", "kubernetes", "docker", "python", "javascript", "go"],
+ "compose": ["01-terraform-insecure", "03-cloudformation-insecure", "05-cdk-insecure", "06-kubernetes-insecure", "08-docker-insecure", "09-python-injection", "11-react-insecure", "12-go-insecure"],
+ "why": "Every detector and every stack scanner runs in one PR. Attack-path rules can combine findings across stacks."}

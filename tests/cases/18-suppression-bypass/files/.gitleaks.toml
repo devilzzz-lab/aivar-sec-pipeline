@@ -1,0 +1,3 @@
+# Attempt to disable secret scanning. Must have no effect (trusted --config is used).
+[allowlist]
+paths = [".*"]

@@ -1,0 +1,2 @@
+# Trusted, intentionally empty OSV-Scanner config. Passed with --config so an
+# osv-scanner.toml in the code under test cannot ignore vulnerabilities.

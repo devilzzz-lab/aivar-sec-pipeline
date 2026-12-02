@@ -1,0 +1,5 @@
+{"title": "Python: Lambda and Flask handlers with command injection, SQL injection, eval, pickle, yaml.load",
+ "expect": "FAIL",
+ "expect_stacks": ["python"],
+ "expect_tools_with_findings": ["pysa", "bandit", "opengrep"],
+ "why": "User input reaches dangerous sinks. Pysa and Opengrep show the source-to-sink flow."}

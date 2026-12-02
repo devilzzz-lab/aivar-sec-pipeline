@@ -1,0 +1,22 @@
+# SYNTHETIC TEST FIXTURE - intentionally insecure workflow. Do not copy.
+name: demo-insecure
+on:
+  pull_request_target:
+    types: [labeled]
+    branches: [never-matches-this-branch]
+  issue_comment:
+    types: [created]
+permissions: write-all
+jobs:
+  build:
+    if: github.event.comment.body == 'never-run-this-demo'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Greet
+        run: echo "Hello ${{ github.event.comment.body }} ${{ github.event.pull_request.title }}"
+      - uses: some-random-org/deploy-action@main
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

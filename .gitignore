@@ -1,1 +1,5 @@
 .DS_Store
+# Reference report from a company repository. Never commit (repo is public).
+/report.md
+__pycache__/
+tests/.last-run.json

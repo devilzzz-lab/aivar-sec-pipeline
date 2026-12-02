@@ -117,7 +117,30 @@ def main():
             for k, v in stacks.items()
         },
         "lockfiles": sorted(lockfiles)[:200],
+        "files": {k: sorted(v)[:5000] for k, v in stacks.items()},
     }
+    st = manifest["stacks"]
+    flags = {
+        "terraform": st["terraform"]["detected"],
+        "cloudformation": st["cloudformation"]["detected"],
+        "cdk": st["cdk"]["detected"],
+        "kubernetes": st["kubernetes"]["detected"],
+        "helm": st["helm"]["detected"],
+        "kustomize": st["kustomize"]["detected"],
+        "docker": st["docker"]["detected"],
+        "python": st["python"]["detected"],
+        "javascript": st["javascript"]["detected"],
+        "go": st["go"]["detected"],
+    }
+    flags["iac"] = any(flags[k] for k in ("terraform", "cloudformation", "cdk", "kubernetes", "helm", "kustomize", "docker"))
+    flags["cfn"] = flags["cloudformation"] or flags["cdk"]
+    flags["k8s"] = flags["kubernetes"] or flags["helm"] or flags["kustomize"]
+    manifest["job_flags"] = flags
+    gh_out = os.environ.get("GITHUB_OUTPUT")
+    if gh_out:
+        with open(gh_out, "a", encoding="utf-8") as fh:
+            for k, v in flags.items():
+                fh.write("%s=%s\n" % (k, "true" if v else "false"))
     write_json(out, manifest)
     detected = [k for k, v in manifest["stacks"].items() if v["detected"]]
     print("files examined: %d" % file_count)

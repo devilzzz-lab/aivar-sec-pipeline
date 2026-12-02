@@ -1,0 +1,4 @@
+# Trusted gitleaks config: default rules only. Passed with --config so a .gitleaks.toml
+# in the code under test can never disable rules or add allowlists.
+[extend]
+useDefault = true

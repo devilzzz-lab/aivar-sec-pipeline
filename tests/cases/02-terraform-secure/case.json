@@ -1,0 +1,4 @@
+{"title": "Terraform: private encrypted bucket, restricted security group",
+ "expect": "PASS_OR_WARN",
+ "expect_stacks": ["terraform"],
+ "why": "Negative fixture. Checks false positives. May produce low/medium hardening warnings but nothing that blocks."}

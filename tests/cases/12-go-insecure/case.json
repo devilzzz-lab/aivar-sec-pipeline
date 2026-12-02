@@ -1,0 +1,5 @@
+{"title": "Go service: command injection, SQL injection, weak crypto, TLS verification off, vulnerable x/text reachable",
+ "expect": "FAIL",
+ "expect_stacks": ["go"],
+ "expect_tools_with_findings": ["gosec", "govulncheck", "opengrep", "osv-scanner"],
+ "why": "govulncheck should mark the x/text vulnerability as reachable because language.Parse is called."}

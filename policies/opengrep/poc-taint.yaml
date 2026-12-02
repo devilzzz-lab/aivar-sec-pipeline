@@ -1,0 +1,52 @@
+# Custom Opengrep taint rules for the POC (our own rules, reviewed in this repo).
+rules:
+  - id: poc-python-lambda-event-to-dangerous-sink
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Data from the AWS Lambda `event` (attacker-controlled for API Gateway, SQS, S3 and
+      other triggers) reaches a command, SQL, code-execution or deserialization sink.
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: ["CWE-78: OS Command Injection", "CWE-89: SQL Injection", "CWE-94: Code Injection", "CWE-502: Deserialization of Untrusted Data"]
+      references: ["https://owasp.org/Top10/A03_2021-Injection/"]
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-inside: |
+              def $HANDLER($EVENT, $CONTEXT, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $HANDLER
+              regex: ^(lambda_)?handler$
+          - pattern: $EVENT
+    pattern-sinks:
+      - pattern: subprocess.$F(...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: pickle.loads(...)
+      - pattern: yaml.load(...)
+      - pattern: $CONN.execute($Q, ...)
+  - id: poc-go-http-input-to-exec-or-sql
+    languages: [go]
+    severity: ERROR
+    message: HTTP request data reaches os/exec or a raw SQL query.
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: ["CWE-78: OS Command Injection", "CWE-89: SQL Injection"]
+      references: ["https://owasp.org/Top10/A03_2021-Injection/"]
+    mode: taint
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+      - pattern: $R.Header.Get(...)
+    pattern-sinks:
+      - pattern: exec.Command(...)
+      - pattern: exec.CommandContext(...)
+      - pattern: $DB.Query(...)
+      - pattern: $DB.Exec(...)
+      - pattern: $DB.QueryRow(...)

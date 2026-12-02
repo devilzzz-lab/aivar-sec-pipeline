@@ -1,0 +1,5 @@
+{"title": "Python dependencies with known CVEs and available fixes",
+ "expect": "FAIL",
+ "expect_stacks": ["python"],
+ "expect_tools_with_findings": ["osv-scanner", "grype", "trivy", "pip-audit"],
+ "why": "Old versions of requests, PyYAML, Jinja2, urllib3 and Django. Report must show installed version, fixed version, CVE, KEV and EPSS."}

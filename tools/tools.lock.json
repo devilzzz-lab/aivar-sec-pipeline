@@ -1,9 +1,10 @@
 {
   "schema": 1,
   "notes": [
-    "sha256 values come from the GitHub release asset 'digest' field, which GitHub computes at upload time. They are independent of any checksum file published by the project.",
-    "signature_verified=false means a cosign/sigstore check has not been done yet. Grype and Syft publish sigstore bundles; this is a tracked gap, see docs/tool-upgrade-process.md.",
-    "No tool is installed from 'latest'. Changing a version here requires review (CODEOWNERS)."
+    "sha256 values for release binaries come from the GitHub release asset 'digest' field, which GitHub computes at upload time. They are independent of any checksum file the project publishes.",
+    "aws-guard-rules has no GitHub-computed digest; its sha256 was computed by us from the downloaded release asset on 2026-12-02.",
+    "signature_verified=true means the workflow also verifies a cosign/sigstore signature before use.",
+    "No tool is installed from 'latest'. Changing anything here requires review (CODEOWNERS)."
   ],
   "tools": {
     "zizmor": {
@@ -66,6 +67,207 @@
       "release_immutable": true,
       "signature_verified": false,
       "reviewed": "2026-12-02"
+    },
+    "cosign": {
+      "version": "3.1.6",
+      "url": "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64",
+      "sha256": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6",
+      "type": "binary",
+      "binary": "cosign",
+      "license": "Apache-2.0",
+      "source": "https://github.com/sigstore/cosign",
+      "release_immutable": true,
+      "signature_verified": false,
+      "reviewed": "2026-12-02",
+      "note": "Used only to verify the Trivy release signature."
+    },
+    "trivy": {
+      "version": "0.77.0",
+      "url": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz",
+      "sha256": "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6",
+      "signature_bundle_url": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz.sigstore.json",
+      "signature_bundle_sha256": "20d4321d198f3973916ec59be549d0b7459c134cb2286c8d059e85914c30b59e",
+      "signer_identity_regexp": "^https://github\\.com/aquasecurity/trivy/\\.github/workflows/.+@refs/tags/v0\\.77\\.0$",
+      "signer_oidc_issuer": "https://token.actions.githubusercontent.com",
+      "type": "tar.gz",
+      "binary": "trivy",
+      "license": "Apache-2.0",
+      "source": "https://github.com/aquasecurity/trivy",
+      "release_immutable": true,
+      "signature_verified": true,
+      "reviewed": "2026-12-02",
+      "note": "Compromised versions v0.69.4-v0.69.6 (GHSA-69fq-xp46-6x23) are never used. Installed from the release binary, never via aquasecurity/trivy-action or setup-trivy."
+    },
+    "kics": {
+      "version": "2.2.1",
+      "image": "docker.io/checkmarx/kics@sha256:49ccc54b6ae7f5d5fc95e96f8f95c18c57f3bba047ab611a03d80792bdff6757",
+      "type": "docker-image",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Checkmarx/kics",
+      "release_immutable": true,
+      "signature_verified": false,
+      "reviewed": "2026-12-02",
+      "note": "KICS v2.2.1 publishes no Linux binary, only images. Pinned by index digest, which is not in the Checkmarx list of malicious April 2026 digests. Never used via checkmarx/kics-github-action. Runs with --network none."
+    },
+    "tflint": {
+      "version": "0.66.0",
+      "url": "https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip",
+      "sha256": "22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e",
+      "type": "zip",
+      "binary": "tflint",
+      "license": "MPL-2.0",
+      "source": "https://github.com/terraform-linters/tflint",
+      "release_immutable": true,
+      "signature_verified": false,
+      "reviewed": "2026-12-02",
+      "note": "Built-in Terraform ruleset only. Provider plugins (e.g. AWS ruleset) are not downloaded."
+    },
+    "cfn-guard": {
+      "version": "3.4.0",
+      "url": "https://github.com/aws-cloudformation/cloudformation-guard/releases/download/3.4.0/cfn-guard-v3-x86_64-ubuntu-latest.tar.gz",
+      "sha256": "2abb404dfc4cd2d58fedbcc85231daaf85f33ab7d255ce329776e8a3080cf1c9",
+      "type": "tar.gz",
+      "binary": "cfn-guard",
+      "license": "Apache-2.0",
+      "source": "https://github.com/aws-cloudformation/cloudformation-guard",
+      "release_immutable": false,
+      "signature_verified": false,
+      "reviewed": "2026-12-02"
+    },
+    "aws-guard-rules": {
+      "version": "1.0.2",
+      "url": "https://github.com/aws-cloudformation/aws-guard-rules-registry/releases/download/1.0.2/ruleset-build-v1.0.2.zip",
+      "sha256": "dc21aaad601c673843c299191d864cd9b9db32475b1937d930d6069ddde73296",
+      "type": "data-zip",
+      "license": "Apache-2.0",
+      "source": "https://github.com/aws-cloudformation/aws-guard-rules-registry",
+      "release_immutable": false,
+      "signature_verified": false,
+      "reviewed": "2026-12-02",
+      "note": "Rule set wa-Security-Pillar.guard (AWS Well-Architected Security Pillar). Release is from 2022; rules are reviewed as data, never executed."
+    },
+    "kubescape": {
+      "version": "4.0.21",
+      "url": "https://github.com/kubescape/kubescape/releases/download/v4.0.21/kubescape_4.0.21_linux_amd64",
+      "sha256": "7a997a0d46ea37f83fa33d318e615721f569f3721b36a96f7f2c0254b6570fae",
+      "type": "binary",
+      "binary": "kubescape",
+      "license": "Apache-2.0",
+      "source": "https://github.com/kubescape/kubescape",
+      "release_immutable": false,
+      "signature_verified": false,
+      "reviewed": "2026-12-02"
+    },
+    "conftest": {
+      "version": "0.71.1",
+      "url": "https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz",
+      "sha256": "c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985",
+      "type": "tar.gz",
+      "binary": "conftest",
+      "license": "Apache-2.0",
+      "source": "https://github.com/open-policy-agent/conftest",
+      "release_immutable": false,
+      "signature_verified": false,
+      "reviewed": "2026-12-02"
+    },
+    "opengrep": {
+      "version": "2.1.0",
+      "url": "https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_linux_x86",
+      "sha256": "d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974",
+      "signature_url": "https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_linux_x86.sig",
+      "signature_sha256": "762eb7481a63cee1b545ac960892e34ee7e09295d8234dff9a290df161c2acda",
+      "certificate_url": "https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_linux_x86.cert",
+      "certificate_sha256": "79521096561c52bb71c911fc0ed3533a9cea3a98f2ca2cc4c5c15f9708611b56",
+      "signer_identity": "https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main",
+      "signer_oidc_issuer": "https://token.actions.githubusercontent.com",
+      "type": "binary",
+      "binary": "opengrep",
+      "license": "LGPL-2.1",
+      "source": "https://github.com/opengrep/opengrep",
+      "release_immutable": true,
+      "signature_verified": true,
+      "reviewed": "2026-12-02",
+      "note": "Fork of Semgrep CE 1.100.0 with cross-function and cross-file taint. No account, no data upload. Replaces Semgrep (excluded)."
+    },
+    "opengrep-rules": {
+      "version": "f1d2b562b414783763fd02a6ed2736eaed622efa",
+      "url": "https://codeload.github.com/opengrep/opengrep-rules/tar.gz/f1d2b562b414783763fd02a6ed2736eaed622efa",
+      "sha256": "9a5f1cd5c625418cc1c776120123e2d4371df9bb66e099426b17c3488e13619d",
+      "type": "data-tar.gz",
+      "license": "LGPL-2.1 with Commons Clause (no reselling; internal use allowed)",
+      "source": "https://github.com/opengrep/opengrep-rules",
+      "release_immutable": false,
+      "signature_verified": false,
+      "reviewed": "2026-12-02",
+      "note": "Repository is archived (frozen since 2025-11-28). Pinned to its final commit; sha256 computed by us. Supplemented by our own rules in policies/opengrep/."
+    }
+  },
+  "python": {
+    "_comment": "Installed with pip --require-hashes into a fresh venv per job. Lock files generated with uv for CPython 3.12 / manylinux x86_64.",
+    "checkov": {
+      "version": "3.4.14",
+      "lock": "tools/python/checkov.lock",
+      "license": "Apache-2.0",
+      "source": "https://github.com/bridgecrewio/checkov"
+    },
+    "cfn-lint": {
+      "version": "1.61.0",
+      "lock": "tools/python/cfn-lint.lock",
+      "license": "MIT-0",
+      "source": "https://github.com/aws-cloudformation/cfn-lint"
+    },
+    "bandit": {
+      "version": "1.9.4",
+      "lock": "tools/python/bandit.lock",
+      "license": "Apache-2.0",
+      "source": "https://github.com/PyCQA/bandit"
+    },
+    "pip-audit": {
+      "version": "2.10.1",
+      "lock": "tools/python/pip-audit.lock",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pypa/pip-audit"
+    },
+    "pysa": {
+      "version": "0.10.0",
+      "package": "pyre-check",
+      "lock": "tools/python/pyre-check.lock",
+      "license": "MIT",
+      "source": "https://github.com/meta/Pysa"
+    }
+  },
+  "go": {
+    "_comment": "Installed with go install module@version. Go verifies every module against sum.golang.org.",
+    "govulncheck": {
+      "version": "v1.10.0",
+      "module": "golang.org/x/vuln/cmd/govulncheck",
+      "license": "BSD-3-Clause"
+    },
+    "gosec": {
+      "version": "v2.30.0",
+      "module": "github.com/securego/gosec/v2/cmd/gosec",
+      "license": "Apache-2.0"
+    },
+    "staticcheck": {
+      "version": "v0.8.2",
+      "module": "honnef.co/go/tools/cmd/staticcheck",
+      "license": "MIT",
+      "note": "v0.8.2 = staticcheck 2026.2.2"
+    }
+  },
+  "node": {
+    "_comment": "Installed with npm ci --ignore-scripts from tools/js/package-lock.json (integrity hashes).",
+    "eslint": {
+      "version": "9.39.5"
+    },
+    "eslint-plugin-security": {
+      "version": "4.2.1"
+    },
+    "eslint-plugin-react": {
+      "version": "7.37.5"
+    },
+    "@typescript-eslint/parser": {
+      "version": "8.74.0"
     }
   }
 }

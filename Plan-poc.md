@@ -1,9 +1,9 @@
 # PR Security Pipeline — Single-Repository POC Plan
 
-**Document status:** POC implementation plan — single private repository only  
-**Version:** 3.3  
+**Document status:** POC implementation plan — single public repository only  
+**Version:** 3.4  
 **Date:** 2 December 2026  
-**Current scope:** One private repository `devilzzz-lab/aivar-sec-pipeline` in the user’s personal GitHub account  
+**Current scope:** One public repository `devilzzz-lab/aivar-sec-pipeline` (https://github.com/devilzzz-lab/aivar-sec-pipeline) in the user’s personal GitHub account  
 **Current operating model:** Pipeline code, workflows, configuration and fixtures all live in the same repository  
 **Execution target selected:** GitHub-hosted runners only (no self-hosted or AWS-hosted runners)  
 **Report delivery selected:** Full downloadable artifact  
@@ -14,7 +14,7 @@
 
 ## 1. Executive summary
 
-Build and validate a complete PR security pipeline inside one private GitHub repository in the user’s personal GitHub account. This is a proof of concept (POC), not the company-wide deployment.
+Build and validate a complete PR security pipeline inside one public GitHub repository in the user’s personal GitHub account. This is a proof of concept (POC), not the company-wide deployment.
 
 For this POC, the repository under test contains its own workflow files, scanner orchestration, tool versions, policies, normalization engine, vulnerability intelligence, attack-path analysis, report generation and gate logic. The workflow scans pull requests and scheduled changes in this same repository. Do not create a separate central security repository or configure other repositories as consumers during this stage.
 
@@ -52,7 +52,7 @@ The POC pipeline will:
 - One required gate that accurately represents all required scanner jobs.
 - Secure execution of untrusted PRs on GitHub-hosted runners.
 - Reproducible tool installation, integrity verification and version inventory.
-- Prove that the pipeline works end to end in one private repository; multi-repository adoption is out of scope for this POC.
+- Prove that the pipeline works end to end in one public repository; multi-repository adoption is out of scope for this POC.
 
 ### 2.2 Non-goals
 
@@ -70,11 +70,11 @@ The pipeline does not:
 
 ---
 
-## 3. Current POC architecture — one private repository only
+## 3. Current POC architecture — one public repository only
 
 ### 3.1 Scope boundary (read this first)
 
-The current task is to build and test the security pipeline in **one private repository only**, under the user's personal GitHub account. The same repository contains both the application/security test fixtures and the pipeline implementation. The pipeline runs against pull requests and scheduled scans in this repository.
+The current task is to build and test the security pipeline in **one public repository only**, under the user's personal GitHub account. The same repository contains both the application/security test fixtures and the pipeline implementation. The pipeline runs against pull requests and scheduled scans in this repository.
 
 For this POC:
 
@@ -179,7 +179,7 @@ Why this is acceptable for the POC: GitHub-hosted runners execute each job in a 
 - No runner-level lifecycle or egress logs under our control.
 - The runner VM is still a place where scanner code runs with the workspace contents, so a compromised scanner can read the checked-out repository.
 
-Because the repository is private, source code is confidential. A compromised scanner that can reach the internet could send that source out. The controls in 4.3 reduce this; they do not remove it. This residual risk is accepted for the POC and must be recorded in the POC results summary.
+The repository is public, so its source is not confidential, but a compromised scanner could still tamper with results or abuse the job token. Scanners get only a read-only token and no secrets. The controls in 4.3 reduce this; they do not remove it. This residual risk is accepted for the POC and must be recorded in the POC results summary.
 
 ### 4.3 Network and scanner isolation on GitHub-hosted runners
 
@@ -204,7 +204,7 @@ No cloud credentials exist in the POC, so the report is delivered only as a GitH
 - Upload from a dedicated step using an action pinned by full SHA.
 - Set `retention-days` explicitly (7 days as the initial test setting).
 - Never place scanner credentials or secret values in the report artifact.
-- The artifact is available to people with read access to this private repository.
+- The repository is public: any signed-in GitHub user can download the artifact. Treat every report as public.
 
 ### 4.5 Public PR safety
 
@@ -386,8 +386,8 @@ Do not assume an Actions lockfile pins reusable workflow calls. The POC does not
 | Tool/control | Responsibility | Decision |
 |---|---|---|
 | Betterleaks | Secret detection in repository content and history | Preferred, subject to release-integrity and maintenance verification |
-| GitHub secret scanning | Platform-native secret detection. On a private repository this needs GitHub Secret Protection / Advanced Security, which may not be free | Enable only if available at no cost; otherwise record as unavailable and rely on the scanner |
-| GitHub push protection | Prevent supported secrets from being pushed. Same private-repository licensing caveat | Enable only if available at no cost |
+| GitHub secret scanning | Platform-native secret detection, free on public repositories | Enabled (done) |
+| GitHub push protection | Prevent supported provider secrets from being pushed | Enabled (done) |
 | Secret redaction | Remove secret values from logs, reports and artifacts | Mandatory |
 
 Betterleaks must pass a formal adoption check before becoming a required blocking dependency:
@@ -424,16 +424,19 @@ Do not count multiple scanners reporting the same CVE as multiple vulnerabilitie
 |---|---|---|
 | Python | Bandit | Python security-oriented static checks |
 | Python | Pysa | Interprocedural taint analysis using configured source/sink models |
-| JavaScript / TypeScript / React | eslint-plugin-security | Security-focused ESLint rules |
+| JavaScript / TypeScript / React | eslint-plugin-security + eslint-plugin-react (security rules only: no-danger, jsx-no-script-url, jsx-no-target-blank) | Security-focused ESLint rules, run with a trusted config, never the repository's own config |
+| All (Python, JS/TS/React, Go, Terraform, Dockerfile) | **Opengrep** | Open-source fork of Semgrep CE 1.100.0 with cross-function and cross-file (intra-file mode) taint tracking. No account, no data upload, cosign-signed binaries. Rules: archived `opengrep/opengrep-rules` pinned to its final commit, plus our own taint rules in `policies/opengrep/` |
 | Go | gosec | Go security analysis |
 | Go | staticcheck | Correctness and suspicious-code checks |
 | Go | govulncheck | Vulnerable Go dependency and call-path analysis |
 
-Semgrep is excluded. CodeQL is excluded. SonarQube/SonarCloud are excluded.
+Semgrep (the product and its AppSec Platform) is excluded. **Opengrep** is used instead (decision v3.4): it is an independent LGPL-2.1 fork that needs no account and gives the taint analysis that Semgrep CE lacks. The rule pack is licensed LGPL-2.1 with the Commons Clause (no reselling; internal use is fine) and is frozen, so our own rules carry new coverage. CodeQL is excluded. SonarQube/SonarCloud are excluded.
 
 Pysa must be configured and tested against the actual frameworks used by the repository. Do not make Pyrefly a mandatory prerequisite without validating compatibility with the selected Pysa/Pyre version. Pysa requires appropriate source/sink models for meaningful framework-specific taint coverage.
 
-`eslint-plugin-security` is a useful rule set, not a substitute for a complete interprocedural JavaScript/TypeScript taint engine. Report its coverage limitation clearly.
+`eslint-plugin-security` is a useful rule set, not a substitute for a complete interprocedural JavaScript/TypeScript taint engine; Opengrep taint rules partly fill that gap. Report the coverage limitation clearly.
+
+Pysa implementation notes (validated): pyre-check 0.10.0 runs Pysa on Pyrefly; Pyrefly must be configured for Python 3.12 / linux, and the code root must be on its search path. Bundled models that reference libraries not installed in the scanner (Django, YAML, ...) are pruned automatically so the standard-library sinks verify; our own models (`policies/pysa/models`) mark AWS Lambda `event` parameters and Flask `request` attributes (through a trusted type stub) as user-controlled.
 
 ### 7.5 Infrastructure as Code
 
@@ -487,7 +490,7 @@ Hadolint is excluded from the required security scanner set to keep the initial 
 | Tool | Reason |
 |---|---|
 | SonarQube / SonarCloud | Explicitly excluded by project decision |
-| Semgrep | Explicitly excluded by project decision |
+| Semgrep | Explicitly excluded by project decision; replaced by Opengrep (independent open-source fork, no account) |
 | CodeQL | Explicitly excluded by project decision |
 | Snyk | Paid/account-dependent service; not aligned with free-only requirement |
 | Checkmarx One | Paid platform; not required for this open-source toolchain |
@@ -574,7 +577,7 @@ For Trivy:
 For KICS:
 
 - Do not use the affected Checkmarx GitHub Actions as unreviewed dependencies.
-- Use a verified release binary or digest-pinned image.
+- Use a verified release binary or digest-pinned image. Implementation: KICS v2.2.1 publishes no Linux binary, so the image `checkmarx/kics@sha256:49ccc54b…` is pinned by index digest (not in the Checkmarx list of malicious April 2026 digests) and runs with `--network none --read-only --cap-drop ALL`.
 - Verify the exact release artifact, provenance and integrity before adoption.
 - Do not assume an immutable-release label alone proves that a downloaded binary is trustworthy.
 
@@ -885,36 +888,25 @@ Rules:
 
 Generate a full report artifact for every completed scan.
 
-### 15.1 Artifact structure
+### 15.1 Artifact structure (decision v3.4: one artifact, one report)
+
+The workflow publishes exactly **one** artifact, `security-report`. Intermediate per-scanner artifacts are merged into it and deleted (`actions/upload-artifact/merge` with `delete-merged`).
 
 ```text
-security-report/
-├── 00-summary.md
-├── 01-findings-iac.md
-├── 02-findings-code.md
-├── 03-findings-dependencies.md
-├── 04-findings-secrets.md
-├── 05-findings-pipeline.md
-├── 06-attack-paths.md
-├── 07-aws-best-practice-map.md
-├── 08-suppressions.md
-├── 09-tool-versions.md
-├── 10-baseline-and-regressions.md
-├── 11-scan-coverage-and-limitations.md
-├── sbom/
-│   ├── cyclonedx.json
-│   └── spdx.json
-├── normalized/
-│   ├── findings.json
-│   ├── dependencies.json
-│   ├── attack-paths.json
-│   └── metadata.json
-└── raw/
-    ├── tool-specific-json/
-    └── sarif/
+security-report.zip
+└── Report/
+    ├── report.md                 the single, detailed human report (all findings, all sections)
+    ├── findings.json             every normalized finding + tool status, detection, intelligence metadata
+    ├── verdict.json              gate result, every rule outcome, blocking reasons, warnings
+    ├── attack-paths.json         attack-path rule results with evidence finding IDs
+    ├── baseline-comparison.json  new / existing / resolved counts
+    ├── tool-status.json          per-scanner execution record (version, network mode, exit code, duration, command)
+    └── raw/<tool>/               original scanner output (JSON/SARIF), status.json, stderr; SBOMs in raw/syft/
 ```
 
-Only include files actually produced by the detected stack and enabled tools. Never create misleading empty reports that imply a scan ran when it did not.
+`report.md` sections: executive summary ("can this be merged?", "can this code be attacked?"), gate checklist (G01–G14), attack paths, findings overview, detailed findings (code snippet, taint trace, CWE, fix, references, links to the exact line), dependency table with upgrade commands, AWS Well-Architected mapping, what was scanned, scanner execution log, pipeline integrity evidence, intelligence freshness, SBOM summary, baseline/suppressions, limitations, glossary, file index.
+
+Only tools that actually ran appear with results; tools that were not required are listed as skipped with the reason. Never create misleading empty reports that imply a scan ran when it did not.
 
 ### 15.2 Summary report
 
@@ -953,14 +945,14 @@ Every finding should provide:
 
 ### 15.4 Artifact and public repository privacy
 
-GitHub workflow artifacts are downloadable by users who have repository read access. A public repository therefore exposes detailed report artifacts to the public.
+GitHub workflow artifacts are downloadable by users who have repository read access. This repository is public, so every report is public. Secret values are redacted at the source (gitleaks `--redact`), and report code snippets hide any line that looks like a credential.
 
-For the private POC repository:
+For the public POC repository:
 
 - Use synthetic vulnerable fixtures only.
 - Never scan company source code or real credentials.
 - Never include real secrets in test files.
-- Anyone with read access to the repository can download reports and read logs; limit collaborators accordingly.
+- Reports and logs are public. Never scan company code here.
 - Use short retention for test artifacts.
 
 For any future company repositories (outside this POC):
@@ -1207,14 +1199,14 @@ The phases below are all part of the single-repository POC. They define implemen
 
 ### Phase 0 — Prepare the one-repository POC
 
-- Create one private repository in the personal GitHub account (done: `devilzzz-lab/aivar-sec-pipeline`).
+- Create one public repository in the personal GitHub account (done: `devilzzz-lab/aivar-sec-pipeline`).
 - Add the local workflow, scripts, configuration, policy, lockfile and test-fixture structure.
-- Enable the repository security settings available for a private repository at no cost (check secret scanning and push protection availability).
+- Enable secret scanning, push protection, Dependabot alerts/security updates and private vulnerability reporting (done).
 - Configure Actions permissions, branch protection/ruleset and CODEOWNERS.
 - Finalize the threat model for untrusted pull requests.
 - Configure GitHub-hosted runner settings: no self-hosted runners, read-only default token, pinned runner image label.
 
-**Exit criteria:** The single private repository is configured safely; no scanner job receives secrets or cloud credentials.
+**Exit criteria:** The single public repository is configured safely; no scanner job receives secrets or cloud credentials.
 
 ### Phase 1 — Core pipeline in the same repository
 
@@ -1271,11 +1263,11 @@ The phases below are all part of the single-repository POC. They define implemen
 - Promote selected policies from warn to block.
 - Configure nightly full-repository scans.
 - Configure metrics and security alerting appropriate to the POC.
-- Validate report access, redaction and artifact retention for a private repository.
-- Test fork PRs (where the private repository allows them), malicious scanner behaviour and scan-stage network restrictions.
+- Validate report access, redaction and artifact retention for a public repository.
+- Test fork PRs, malicious scanner behaviour and scan-stage network restrictions.
 - Run the full acceptance suite and document known limitations.
 
-**Exit criteria:** All mandatory POC acceptance criteria pass in this one private repository. Produce a POC results summary and a list of changes needed before organization adoption.
+**Exit criteria:** All mandatory POC acceptance criteria pass in this one public repository. Produce a POC results summary and a list of changes needed before organization adoption.
 
 ### Future stage — Organization-level productization (not current POC work; see `Plan-org.md`)
 
@@ -1298,7 +1290,7 @@ The pipeline may be declared production-ready only when all mandatory criteria b
 
 | Quality area | Acceptance criteria |
 |---|---|
-| POC scope | All pipeline components run from one private repository; no external consumer repositories are required |
+| POC scope | All pipeline components run from one public repository; no external consumer repositories are required |
 | Detection | All supported stacks detected from content and manifests |
 | Coverage | Required scanners run for every detected stack |
 | Integrity | Tool versions, checksums/signatures and action SHAs verified |
@@ -1379,7 +1371,7 @@ A failed mandatory criterion means the platform is not production-ready, regardl
 
 ## 24. Immediate POC execution checklist
 
-- [x] Create exactly one private `aivar-sec-pipeline` repository in the personal GitHub account (`devilzzz-lab`).
+- [x] Create exactly one public `aivar-sec-pipeline` repository in the personal GitHub account (`devilzzz-lab`).
 - [ ] Keep the repository free of company-confidential source code, real credentials and production configuration.
 - [ ] Keep the workflow, scripts, policies, tool locks, tests and documentation inside this same repository.
 - [ ] Do not create a separate central security repository or organization workflow template for this POC.
@@ -1398,4 +1390,33 @@ A failed mandatory criterion means the platform is not production-ready, regardl
 
 ---
 
-**Final POC principle:** Build, run and validate the complete security pipeline in one private personal GitHub repository. Keep all pipeline components local to that repository, run scanners on GitHub-hosted runners with a network-off scan stage, produce normalized evidence and a downloadable report, and enforce one authoritative PR gate. Organization-wide centralization, reusable workflows, templates and multi-repository onboarding are future work—not part of this POC.
+## 25. Implementation status (v3.4)
+
+| Area | Status |
+|---|---|
+| Repository | `devilzzz-lab/aivar-sec-pipeline`, public. Secret scanning, push protection, Dependabot alerts and security updates, private vulnerability reporting enabled |
+| Actions settings | Only GitHub-owned actions allowed, full-SHA pinning required, default token read-only, Actions cannot approve PRs, approval required for outside contributors |
+| Branch ruleset `protect-main` | No deletion, no force push, linear history, PR required, conversations resolved, `security-gate` required, no bypass actors |
+| Workflow | `.github/workflows/pr-security.yml`: detect, egress self-test, 20 scanner jobs (conditional per detected stack), report, `security-gate` |
+| Trusted code path | Scripts, policy, rules, baseline, suppressions and tool lock are checked out from the PR **base** commit; the PR commit is only read as data |
+| Tool lock | `tools/tools.lock.json` (binaries by GitHub-computed SHA-256, KICS by image digest, Trivy and Opengrep also Sigstore-verified), `tools/python/*.lock` (pip `--require-hashes`), `tools/js/package-lock.json` (npm ci `--ignore-scripts`), Go tools by exact module version |
+| Network | Scan stage runs inside a network namespace with no interfaces (`scripts/run_offline.sh`); proven each run by `egress-selftest`. KICS uses Docker `--network none`. pip-audit and npm audit are the only online scans |
+| Report | One artifact, `Report/report.md` + JSON (section 15.1) |
+| PR-controlled suppressions | Scanners ignore PR-supplied config and inline suppressions where supported (gitleaks trusted `--config` + `--ignore-gitleaks-allow`, osv-scanner trusted `--config`, zizmor `--no-config`, bandit `--ignore-nosec`, gosec `-nosec`, opengrep `--disable-nosem`, eslint `--no-inline-config`). `suppression-audit` lists every remaining marker (checkov:skip, kics-scan ignore, trivy:ignore, CloudFormation Metadata, ...) as a GOVERNANCE finding (gate rule G15, warn) |
+| Test cases | `tests/cases/` (18 cases: Terraform, CloudFormation, CDK, Kubernetes, Docker, Python, React, Go, secrets, workflow injection, pipeline tamper, suppression bypass, clean change, multi-stack). `python3 tests/run_test_cases.py --all` creates one branch and one PR per case each time it runs; `--wait` checks each result against the expectation; `--cleanup` closes them |
+
+### 25.1 Known gap: a PR can edit the workflow file itself
+
+On `pull_request`, GitHub runs the workflow definition from the PR's merge commit. Scripts and policy are protected (loaded from the base commit), but a PR that rewrites `.github/workflows/pr-security.yml` changes what runs for that PR. Controls in the POC: CODEOWNERS on `.github/`, required review, zizmor on every change. The complete fix is an organization ruleset with **required workflows** (runs the workflow from a pinned ref the PR cannot change); that is part of `Plan-org.md`.
+
+### 25.2 Not yet implemented
+
+- Helm rendering (`helm template`) and Kustomize builds: reported as coverage gaps (warn).
+- CDK synthesis: never run on untrusted code; only committed `cdk.out` templates are scanned.
+- Betterleaks adoption check; gitleaks is the interim scanner.
+- Signature verification for tools other than Trivy and Opengrep (SHA-256 pinning only).
+- Nightly baseline-candidate generation and trend metrics.
+
+---
+
+**Final POC principle:** Build, run and validate the complete security pipeline in one public personal GitHub repository. Keep all pipeline components local to that repository, run scanners on GitHub-hosted runners with a network-off scan stage, produce normalized evidence and a downloadable report, and enforce one authoritative PR gate. Organization-wide centralization, reusable workflows, templates and multi-repository onboarding are future work—not part of this POC.

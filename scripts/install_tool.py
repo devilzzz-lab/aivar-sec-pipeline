@@ -14,6 +14,7 @@ import stat
 import sys
 import tarfile
 import urllib.request
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import die, load_json, sha256_file  # noqa: E402
@@ -29,6 +30,19 @@ def safe_extract(archive, dest):
             if not (target == dest_real or target.startswith(dest_real + os.sep)):
                 die("archive path escapes destination: %s" % m.name)
         tar.extractall(dest)  # members validated above
+
+
+def safe_unzip(archive, dest):
+    dest_real = os.path.realpath(dest)
+    with zipfile.ZipFile(archive) as zf:
+        for info in zf.infolist():
+            target = os.path.realpath(os.path.join(dest, info.filename))
+            if not (target == dest_real or target.startswith(dest_real + os.sep)):
+                die("zip path escapes destination: %s" % info.filename)
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                die("zip contains a symlink: %s" % info.filename)
+        zf.extractall(dest)
 
 
 def main():
@@ -61,6 +75,32 @@ def main():
     final = os.path.join(bindir, entry["binary"])
     if entry["type"] == "binary":
         shutil.move(tmp, final)
+    elif entry["type"] == "data-zip":
+        # Not an executable: unpack data (for example policy rules) into bindir.
+        safe_unzip(tmp, bindir)
+        os.remove(tmp)
+        print("unpacked data %s -> %s" % (name, bindir))
+        return
+    elif entry["type"] == "data-tar.gz":
+        safe_extract(tmp, bindir)
+        os.remove(tmp)
+        print("unpacked data %s -> %s" % (name, bindir))
+        return
+    elif entry["type"] == "zip":
+        stage = os.path.join(install_dir, ".stage-" + name)
+        shutil.rmtree(stage, ignore_errors=True)
+        os.makedirs(stage)
+        safe_unzip(tmp, stage)
+        found = None
+        for root, _dirs, files in os.walk(stage):
+            if entry["binary"] in files:
+                found = os.path.join(root, entry["binary"])
+                break
+        if not found:
+            die("binary %s not found in archive" % entry["binary"])
+        shutil.move(found, final)
+        shutil.rmtree(stage, ignore_errors=True)
+        os.remove(tmp)
     elif entry["type"] == "tar.gz":
         stage = os.path.join(install_dir, ".stage-" + name)
         shutil.rmtree(stage, ignore_errors=True)

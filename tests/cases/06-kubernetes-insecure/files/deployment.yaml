@@ -1,0 +1,46 @@
+# SYNTHETIC TEST FIXTURE - intentionally insecure. Never deploy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-api
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: payments-api}
+  template:
+    metadata:
+      labels: {app: payments-api}
+    spec:
+      hostNetwork: true
+      hostPID: true
+      containers:
+        - name: api
+          image: nginx:latest
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            allowPrivilegeEscalation: true
+            capabilities:
+              add: ["SYS_ADMIN", "NET_ADMIN"]
+          env:
+            - name: DB_PASSWORD
+              value: "hunter2-not-real"
+          volumeMounts:
+            - name: host-root
+              mountPath: /host
+      volumes:
+        - name: host-root
+          hostPath:
+            path: /
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-api
+spec:
+  type: LoadBalancer
+  selector: {app: payments-api}
+  ports:
+    - port: 80
+      targetPort: 80

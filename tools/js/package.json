@@ -1,0 +1,12 @@
+{
+  "name": "aivar-sec-pipeline-eslint",
+  "private": true,
+  "description": "Trusted, pinned ESLint toolchain used only to scan code under test. Installed with npm ci --ignore-scripts.",
+  "type": "module",
+  "devDependencies": {
+    "eslint": "9.39.5",
+    "eslint-plugin-security": "4.2.1",
+    "@typescript-eslint/parser": "8.74.0",
+    "eslint-plugin-react": "7.37.5"
+  }
+}
