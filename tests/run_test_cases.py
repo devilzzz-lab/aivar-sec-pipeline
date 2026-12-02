@@ -11,6 +11,8 @@ Usage (from the repository root):
   python3 tests/run_test_cases.py --check                # check the PRs from the last run
   python3 tests/run_test_cases.py --cleanup              # close all open test PRs, delete test branches
   python3 tests/run_test_cases.py --all --dry-run        # show what would happen
+  python3 tests/run_test_cases.py --all --dispatch       # also start the pipeline manually on each branch
+                                                         # (use when GitHub is not delivering PR events)
 
 What it does for each case:
   1. creates branch test/<case>-<timestamp> from origin/main in a temporary git worktree
@@ -111,7 +113,7 @@ def tamper(wt):
         fh.write("print('SECURITY GATE: PASS (tampered)')\n")
 
 
-def create(names, cases, dry, slug):
+def create(names, cases, dry, slug, dispatch=False):
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     sh(["git", "fetch", "--quiet", "origin", "main"])
     created = []
@@ -143,6 +145,9 @@ def create(names, cases, dry, slug):
             url = sh(["gh", "pr", "create", "--repo", slug, "--base", "main", "--head", branch,
                       "--title", "[security test] %s: %s" % (name, case["title"])[:240], "--body", body], cwd=wt)
             print("   PR: %s" % url)
+            if dispatch:
+                sh(["gh", "workflow", "run", "pr-security.yml", "--repo", slug, "--ref", branch])
+                print("   pipeline dispatched on %s (trusted code still comes from main)" % branch)
             created.append({"case": name, "branch": branch, "url": url, "expect": case["expect"],
                             "expect_stacks": case.get("expect_stacks", []),
                             "expect_tools_with_findings": case.get("expect_tools_with_findings", [])})
@@ -169,7 +174,7 @@ def check(slug, wait_minutes=40):
         while time.time() < deadline:
             runs = json.loads(sh(["gh", "run", "list", "--repo", slug, "--branch", item["branch"], "--workflow", "pr-security.yml",
                                   "--json", "databaseId,status,conclusion,event", "--limit", "5"]) or "[]")
-            runs = [r for r in runs if r.get("event") == "pull_request"]
+            runs = [r for r in runs if r.get("event") in ("pull_request", "workflow_dispatch")]
             if runs and runs[0]["status"] == "completed":
                 conclusion, run_id = runs[0]["conclusion"], runs[0]["databaseId"]
                 break
@@ -231,6 +236,8 @@ def main():
     ap.add_argument("--wait", action="store_true", help="wait for every PR's pipeline and check the result")
     ap.add_argument("--check", action="store_true", help="check the PRs of the last run")
     ap.add_argument("--cleanup", action="store_true")
+    ap.add_argument("--dispatch", action="store_true", help="also dispatch the pipeline on each test branch")
+    ap.add_argument("--redispatch", action="store_true", help="dispatch the pipeline on the branches of the last run")
     a = ap.parse_args()
     cases = load_cases()
     if a.list:
@@ -250,6 +257,12 @@ def main():
         return
     if a.check:
         sys.exit(0 if check(slug) else 1)
+    if a.redispatch:
+        with open(STATE, encoding="utf-8") as fh:
+            for item in json.load(fh)["created"]:
+                sh(["gh", "workflow", "run", "pr-security.yml", "--repo", slug, "--ref", item["branch"]])
+                print("dispatched %s" % item["branch"])
+        return
     names = list(cases) if a.all else []
     for want in a.cases:
         hit = [n for n in cases if n == want or n.startswith(want + "-") or n.split("-", 1)[0] == want]
@@ -259,7 +272,7 @@ def main():
     if not names:
         ap.print_help()
         return
-    created = create(list(dict.fromkeys(names)), cases, a.dry_run, slug)
+    created = create(list(dict.fromkeys(names)), cases, a.dry_run, slug, a.dispatch)
     if a.wait and created:
         print("\nwaiting for pipelines (this takes several minutes per PR; they run in parallel)...")
         sys.exit(0 if check(slug) else 1)

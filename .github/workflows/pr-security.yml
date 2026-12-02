@@ -33,7 +33,9 @@ concurrency:
 
 env:
   SCAN_TEST_CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.scan_test_cases && 'true' || 'false' }}
-  TRUSTED_REF: ${{ github.event.pull_request.base.sha || github.sha }}
+  # Trusted pipeline code: PR base commit; for a manual run on another branch, the default
+  # branch (so a test branch can never supply its own scripts or policy); otherwise this commit.
+  TRUSTED_REF: ${{ github.event.pull_request.base.sha || (github.event_name == 'workflow_dispatch' && github.ref_name != github.event.repository.default_branch && github.event.repository.default_branch) || github.sha }}
   RAW_DIR: out/Report/raw
   PYTHONDONTWRITEBYTECODE: "1"
 
@@ -73,7 +75,7 @@ jobs:
           trusted/scripts/run_tool.sh suppression-audit 1 0 offline suppression-audit.json capture -- \
             python3 trusted/scripts/audit_inline_suppressions.py scan-src
           printf '{"trusted_ref": "%s", "target_sha": "%s", "event": "%s", "runner_os": "%s", "runner_image": "%s"}\n' \
-            "$TRUSTED_REF" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$RUNNER_OS" "${ImageOS:-unknown}/${ImageVersion:-unknown}" > "$RAW_DIR/detect/run-context.json"
+            "$(git -C trusted rev-parse HEAD)" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$RUNNER_OS" "${ImageOS:-unknown}/${ImageVersion:-unknown}" > "$RAW_DIR/detect/run-context.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: raw-detect, path: out/, retention-days: 1, if-no-files-found: error}
 
