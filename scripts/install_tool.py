@@ -20,16 +20,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import die, load_json, sha256_file  # noqa: E402
 
 
-def safe_extract(archive, dest):
+def _validated_members(tar, dest):
+    """Yield only regular files and directories that stay inside dest; refuse anything else."""
     dest_real = os.path.realpath(dest)
+    for m in tar.getmembers():
+        if m.issym() or m.islnk() or m.isdev():
+            die("archive contains link/device member: %s" % m.name)
+        target = os.path.realpath(os.path.join(dest, m.name))
+        if not (target == dest_real or target.startswith(dest_real + os.sep)):
+            die("archive path escapes destination: %s" % m.name)
+        yield m
+
+
+def safe_extract(archive, dest):
     with tarfile.open(archive, "r:gz") as tar:
-        for m in tar.getmembers():
-            if m.issym() or m.islnk() or m.isdev():
-                die("archive contains link/device member: %s" % m.name)
-            target = os.path.realpath(os.path.join(dest, m.name))
-            if not (target == dest_real or target.startswith(dest_real + os.sep)):
-                die("archive path escapes destination: %s" % m.name)
-        tar.extractall(dest)  # members validated above
+        tar.extractall(dest, members=_validated_members(tar, dest))
 
 
 def safe_unzip(archive, dest):

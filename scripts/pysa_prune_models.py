@@ -53,6 +53,9 @@ def main():
     copy_tree(os.path.join(lib, "taint", "common"), os.path.join(out, "common"))
     copy_tree(os.path.join(lib, "taint", "core_privacy_security"), os.path.join(out, "core"))
     copy_tree(ours, os.path.join(out, "ours"))
+    fw = os.environ.get("PYSA_FRAMEWORK_MODELS")
+    if fw and os.path.isdir(fw):
+        copy_tree(fw, os.path.join(out, "frameworks"))  # prunable: only valid if the framework is used
     removed = []
     out_real = os.path.realpath(out)
     for attempt in range(8):
@@ -68,6 +71,9 @@ def main():
         for path, idxs in hits.items():
             if os.path.relpath(path, out_real).startswith("ours" + os.sep):
                 # never silently drop our own models; fail instead
+                for ln in text.splitlines():
+                    if path.split("/models/")[-1] in ln or "ours/" in ln:
+                        sys.stderr.write(ln[:400] + "\n")
                 sys.stderr.write("our own Pysa model failed verification: %s\n" % path)
                 sys.exit(3)
             with open(path, encoding="utf-8") as fh:

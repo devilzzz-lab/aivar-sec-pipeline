@@ -11,6 +11,7 @@ The evidence file is shown in the report (09 tool integrity section).
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -37,7 +38,10 @@ def main():
     art = os.path.join(work, tool + ".artifact")
     fetch(entry["url"], art)
     checks = [("artifact", art, entry["sha256"])]
-    cmd = ["cosign", "verify-blob", "--certificate-oidc-issuer", entry["signer_oidc_issuer"]]
+    cosign = os.environ.get("COSIGN_BIN") or shutil.which("cosign") or os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "tools", "cosign", "cosign")
+    if not os.path.isfile(cosign):
+        die("cosign not found (set COSIGN_BIN)")
+    cmd = [cosign, "verify-blob", "--certificate-oidc-issuer", entry["signer_oidc_issuer"]]
     if "signature_bundle_url" in entry:
         b = os.path.join(work, tool + ".sigstore.json")
         fetch(entry["signature_bundle_url"], b)

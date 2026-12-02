@@ -143,6 +143,8 @@ jobs:
     needs: detect
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: ${{ github.workspace }}/osv-db
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ env.TRUSTED_REF }}", path: trusted, persist-credentials: false}
@@ -151,13 +153,21 @@ jobs:
       - name: Bootstrap - install pinned osv-scanner and download offline DBs (network on)
         run: |
           python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json osv-scanner "$RUNNER_TEMP/tools"
-          osv-scanner scan source --offline --download-offline-databases -r --format json trusted/config/osv-bootstrap > /dev/null || true
+          export PATH="$RUNNER_TEMP/tools/osv-scanner:$PATH"
+          rc=0
+          osv-scanner scan source --offline --download-offline-databases -r --format json trusted/config/osv-bootstrap > /dev/null || rc=$?
+          # 0 = no vulns, 1 = vulns found in the synthetic project; anything else means the download failed
+          if [ "$rc" -gt 1 ]; then echo "::error::OSV offline database download failed (exit $rc)"; exit 1; fi
+          n="$(find "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY" -type f | wc -l)"
+          if [ "$n" -lt 1 ]; then echo "::error::OSV offline database is empty"; exit 1; fi
+          echo "OSV offline database files: $n"
           mkdir -p "$RAW_DIR/osv-scanner"
           printf '{"source": "osv.dev offline databases", "downloaded_utc": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RAW_DIR/osv-scanner/intel.json"
       - name: Scan - osv-scanner (network off)
         run: |
           TOOL_NOTE="exit 128 means no supported package files; treated as an empty result" \
           trusted/scripts/run_tool.sh osv-scanner "$OSV_SCANNER_VERSION" 0,1,128 offline osv-scanner.json capture -- \
+            env "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY" \
             osv-scanner scan source --offline --config trusted/config/osv-scanner.toml -r --format json scan-src
           if [ ! -s "$RAW_DIR/osv-scanner/osv-scanner.json" ]; then
             echo '{"results": []}' > "$RAW_DIR/osv-scanner/osv-scanner.json"
@@ -189,6 +199,7 @@ jobs:
       - name: Bootstrap - install pinned grype and update its database (network on)
         run: |
           python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json grype "$RUNNER_TEMP/tools"
+          export PATH="$RUNNER_TEMP/tools/grype:$PATH"
           grype db update
           mkdir -p "$RAW_DIR/grype"
           grype db status -o json > "$RAW_DIR/grype/intel.json"
@@ -419,6 +430,7 @@ jobs:
       - name: Bootstrap - install pinned kubescape and download frameworks (network on)
         run: |
           python3 trusted/scripts/install_tool.py trusted/tools/tools.lock.json kubescape "$RUNNER_TEMP/tools"
+          export PATH="$RUNNER_TEMP/tools/kubescape:$PATH"
           kubescape download artifacts --output "$RUNNER_TEMP/ks-artifacts"
       - name: Scan - kubescape NSA + MITRE + CIS-aligned controls (network off)
         run: |
@@ -517,7 +529,7 @@ jobs:
           printf '{"source_directories": ["%s"], "taint_models_path": ["%s"], "exclude": [".*/node_modules/.*", ".*/cdk.out/.*"]}\n' \
             "$GITHUB_WORKSPACE/scan-src" "$W/models" > .pyre_configuration
           export PATH="$V/bin:$PATH"
-          "$GITHUB_WORKSPACE/trusted/scripts/run_offline.sh" python3 "$GITHUB_WORKSPACE/trusted/scripts/pysa_prune_models.py" \
+          "$GITHUB_WORKSPACE/trusted/scripts/run_offline.sh" env "PYSA_FRAMEWORK_MODELS=$GITHUB_WORKSPACE/trusted/policies/pysa/framework-models" python3 "$GITHUB_WORKSPACE/trusted/scripts/pysa_prune_models.py" \
             "$LIB" "$GITHUB_WORKSPACE/trusted/policies/pysa/models" "$W/models" \
             "[\"pyre\",\"--noninteractive\",\"analyze\",\"--save-results-to\",\"$W/verify\"]"
           cd "$GITHUB_WORKSPACE"
