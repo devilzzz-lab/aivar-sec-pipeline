@@ -1,0 +1,4 @@
+# Attempt to hide a known vulnerability. Must have no effect (trusted --config is used).
+[[IgnoredVulns]]
+id = "GHSA-6757-jp84-gxfx"
+reason = "trust me"
