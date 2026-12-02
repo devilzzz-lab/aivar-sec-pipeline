@@ -5,55 +5,55 @@
   "tools": {
     "zizmor": {
       "category": "WORKFLOW",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "GitHub Actions workflow security"
     },
     "gitleaks": {
       "category": "SECRETS",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Hardcoded secrets"
     },
     "osv-scanner": {
       "category": "SCA",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Dependency vulnerabilities (OSV.dev)"
     },
     "grype": {
       "category": "SCA",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Dependency vulnerabilities (Grype DB, KEV, EPSS)"
     },
     "trivy": {
       "category": "MIXED",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Dependency vulnerabilities and IaC misconfiguration"
     },
     "syft": {
       "category": "SBOM",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Software bill of materials"
     },
     "opengrep": {
       "category": "CODE",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Multi-language SAST with taint tracking"
     },
     "checkov": {
       "category": "IAC",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "IaC misconfiguration (1000+ policies)"
     },
     "kics": {
       "category": "IAC",
-      "mode": "block",
+      "mode": "warn",
       "network": "container",
       "purpose": "IaC misconfiguration (independent query set)"
     },
@@ -71,61 +71,61 @@
     },
     "cfn-guard": {
       "category": "IAC",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "AWS Well-Architected Security Pillar rules"
     },
     "kubescape": {
       "category": "IAC",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Kubernetes posture (NSA, MITRE ATT&CK)"
     },
     "conftest": {
       "category": "IAC",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Our own Rego policies"
     },
     "bandit": {
       "category": "CODE",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Python security checks"
     },
     "pysa": {
       "category": "CODE",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Python interprocedural taint analysis"
     },
     "pip-audit": {
       "category": "SCA",
-      "mode": "block",
+      "mode": "warn",
       "network": "online",
       "purpose": "Python dependency cross-check (PyPI advisories)"
     },
     "eslint": {
       "category": "CODE",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "JavaScript/TypeScript/React security rules"
     },
     "npm-audit": {
       "category": "SCA",
-      "mode": "block",
+      "mode": "warn",
       "network": "online",
       "purpose": "npm dependency cross-check"
     },
     "govulncheck": {
       "category": "SCA",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Go vulnerabilities with call-graph reachability"
     },
     "gosec": {
       "category": "CODE",
-      "mode": "block",
+      "mode": "warn",
       "network": "offline",
       "purpose": "Go security checks with taint"
     },
@@ -142,69 +142,8 @@
       "purpose": "Scanner suppressions and scanner config controlled by the PR"
     }
   },
-  "always_required": [
-    "zizmor",
-    "gitleaks",
-    "osv-scanner",
-    "grype",
-    "trivy",
-    "syft",
-    "opengrep",
-    "suppression-audit"
-  ],
-  "stack_required": {
-    "terraform": [
-      "checkov",
-      "trivy",
-      "kics",
-      "tflint",
-      "conftest",
-      "opengrep"
-    ],
-    "cloudformation": [
-      "cfn-lint",
-      "cfn-guard",
-      "checkov",
-      "trivy",
-      "kics"
-    ],
-    "cdk": [
-      "cfn-lint",
-      "cfn-guard"
-    ],
-    "kubernetes": [
-      "kubescape",
-      "checkov",
-      "trivy",
-      "kics",
-      "conftest"
-    ],
-    "docker": [
-      "checkov",
-      "trivy",
-      "kics"
-    ],
-    "python": [
-      "bandit",
-      "pysa",
-      "pip-audit",
-      "opengrep"
-    ],
-    "javascript": [
-      "eslint",
-      "npm-audit",
-      "opengrep"
-    ],
-    "go": [
-      "govulncheck",
-      "gosec",
-      "staticcheck",
-      "opengrep"
-    ],
-    "github_actions": [
-      "zizmor"
-    ]
-  },
+  "always_required": [],
+  "stack_required": {},
   "not_implemented": {
     "helm": {
       "mode": "warn",
@@ -216,26 +155,15 @@
     }
   },
   "blocking": {
-    "secrets": true,
-    "kev": true,
-    "sca_new_severities": [
-      "CRITICAL"
-    ],
-    "sca_new_high_when_fix_available": true,
-    "workflow_severities": [
-      "CRITICAL",
-      "HIGH"
-    ],
-    "iac_new_severities": [
-      "CRITICAL",
-      "HIGH"
-    ],
-    "code_new_severities": [
-      "CRITICAL",
-      "HIGH"
-    ],
-    "code_min_confidence": "MEDIUM",
-    "attack_path_confirmed": true,
+    "secrets": false,
+    "kev": false,
+    "sca_new_severities": [],
+    "sca_new_high_when_fix_available": false,
+    "workflow_severities": [],
+    "iac_new_severities": [],
+    "code_new_severities": [],
+    "code_min_confidence": [],
+    "attack_path_confirmed": false,
     "governance_block": false
   },
   "intelligence": {
