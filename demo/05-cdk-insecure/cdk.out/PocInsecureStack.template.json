@@ -1,0 +1,42 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Resources": {
+    "PublicBucket1A2B3C4D": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": false,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": false
+        }
+      },
+      "UpdateReplacePolicy": "Retain",
+      "DeletionPolicy": "Retain"
+    },
+    "PublicBucketPolicy5E6F7A8B": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {"Ref": "PublicBucket1A2B3C4D"},
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Action": "s3:GetObject",
+            "Effect": "Allow",
+            "Principal": {"AWS": "*"},
+            "Resource": {"Fn::Join": ["", [{"Fn::GetAtt": ["PublicBucket1A2B3C4D", "Arn"]}, "/*"]]}
+          }]
+        }
+      }
+    },
+    "OpenSgC0FFEE01": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "PocInsecureStack/OpenSg",
+        "VpcId": "vpc-0123456789abcdef0",
+        "SecurityGroupEgress": [{"CidrIp": "0.0.0.0/0", "Description": "Allow all outbound traffic by default", "IpProtocol": "-1"}],
+        "SecurityGroupIngress": [{"CidrIp": "0.0.0.0/0", "Description": "ssh from anywhere", "FromPort": 22, "IpProtocol": "tcp", "ToPort": 22}]
+      }
+    }
+  }
+}
