@@ -49,9 +49,9 @@ def ev(items, limit=6):
 
 PATTERNS = {
     "open_admin_port": r"0\.0\.0\.0/0|::/0|open to the internet|unrestricted (ingress|access)|ssh|rdp|port 22|port 3389|ingress.*(world|public|any)|poc-tf-001|security group.*(open|public)",
-    "public_storage": r"public[- ]?read|publicly (readable|accessible)|public access block|block_public|bucket.*public|public bucket|poc-tf-00[23]|s3.*public|acl",
+    "public_storage": r"public[- ]?read|publicly (readable|accessible)|allows? (read|write).{0,20}(all|any) users|readable outside the account|block_public_\w+ is false|(blockpublic\w+|restrictpublicbuckets|ignorepublicacls) (is )?(false|disabled)|public access (block )?(is )?(disabled|not (enabled|configured))|bucket (is )?public|poc-tf-00[23]|publicread|principal.{0,10}\*.{0,40}(s3|bucket)",
     "public_db": r"publicly.?accessible|poc-tf-004|database.*public|rds.*public",
-    "no_encryption": r"not encrypted|unencrypted|encryption (is )?(not|disabled|missing)|storage_encrypted|server.?side encryption|sse|kms|encrypt",
+    "no_encryption": r"not encrypted|unencrypted|without encryption|encryption (is )?(not enabled|disabled|missing)|encrypted\s*(=|:)\s*false|storage_encrypted|storageencrypted|server.?side encryption (is )?(not|disabled|missing)|default encryption (not|disabled)|poc-tf-00[56]",
     "wildcard_iam": r"wildcard|\*:\*|action.*\"\*\"|full (administrative|admin)|admin.*privileges|poc-tf-007|iam.*(\*|star|all actions)|principal.*\*",
     "k8s_privileged": r"privileged|poc-k8s-001|host ?path|poc-k8s-004|hostpid|hostnetwork|host network|host pid|sys_admin|capabilit",
     "k8s_root": r"run(s)? as root|runasnonroot|root user|poc-k8s-005|privilege escalation|allowprivilegeescalation",
