@@ -2,5 +2,5 @@
 requests==2.19.0
 PyYAML==5.3
 Jinja2==2.10
-urllib3==1.24.1
+urllib3==2.8.0
 Django==2.2.0
