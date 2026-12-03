@@ -3,12 +3,79 @@
 **Document status:** POC implementation plan — single public repository only  
 **Version:** 3.4  
 **Date:** 2 December 2026  
+**POC progress:** about 85% completed (see "POC progress" below)  
 **Current scope:** One public repository `devilzzz-lab/aivar-sec-pipeline` (https://github.com/devilzzz-lab/aivar-sec-pipeline) in the user’s personal GitHub account  
 **Current operating model:** Pipeline code, workflows, configuration and fixtures all live in the same repository  
 **Execution target selected:** GitHub-hosted runners only (no self-hosted or AWS-hosted runners)  
 **Report delivery selected:** Full downloadable artifact  
 **Scanner coverage selected:** Maximum planned coverage for the single-repository POC  
 **Explicitly out of scope for this document:** Organization rollout, a separate central security repository, reusable workflows consumed by other repositories, organization templates and multi-repository onboarding. See `Plan-org.md` for the separate future-state design.
+
+---
+
+## POC progress: about 85% completed (as of 2026-12-03)
+
+Progress is counted per line item of the phases in section 20: done = 1, partly done = 0.5, not started = 0.
+
+| Phase | Items | Done | Progress |
+|---|---|---|---|
+| Phase 0: prepare the repository | 6 | 5.5 | 92% |
+| Phase 1: core pipeline | 8 | 8 | 100% |
+| Phase 2: IaC and container security | 6 | 5 | 83% |
+| Phase 3: application security | 5 | 4.5 | 90% |
+| Phase 4: intelligence and risk analysis | 9 | 8.5 | 94% |
+| Phase 5: enforcement and acceptance | 8 | 4 | 50% |
+| **Total** | **42** | **35.5** | **about 85%** |
+
+The build work (phases 0 to 4) is about 94% done. Most of the remaining work is validation and acceptance (phase 5).
+
+### Done
+
+- Public repository, Actions hardening (GitHub-owned actions only, SHA pinning required, read-only token), CODEOWNERS, `protect-main` ruleset with `security-gate` required.
+- Content-based stack detection for Terraform, CloudFormation, CDK output, Kubernetes, Docker, Python, React/JavaScript, Go and GitHub Actions.
+- Pinned tool installation with SHA-256 checks, Sigstore verification for Trivy and Opengrep, hash-locked Python and npm tools, KICS by image digest.
+- Scan stage with no network, proven on every run by `egress-selftest` (gate rule G04).
+- Scanners: zizmor, gitleaks, OSV-Scanner, Grype, Syft (SBOM), Trivy, Opengrep, Checkov, KICS, TFLint, cfn-lint, cfn-guard, Kubescape, Conftest, Bandit, pip-audit, Pysa (Lambda and Flask models), ESLint security, npm audit, govulncheck, gosec, staticcheck.
+- Normalization and deduplication, CVE/GHSA aliases, fixed versions, KEV and EPSS from Grype, Go reachability from govulncheck.
+- Baseline comparison (new, existing, resolved), attack-path rules AP-01 to AP-10, policy rules G01 to G15, AWS Well-Architected mapping.
+- One artifact `security-report` with `Report/report.md` and JSON.
+- Trusted scripts and policy loaded from the PR base commit; PR-controlled suppressions ignored or reported (G15).
+- 18 test cases with a runner that opens one branch and PR per case. All insecure cases fail the gate as expected.
+- Nightly full scan (cron) and push-to-main scan.
+- Branch model: `development-code` working branch, fork workflow for contributors (issue #40).
+
+### Pending: these tasks must be completed to finish the POC
+
+Validation and acceptance (phase 5):
+
+1. Re-run the secure cases 02, 04, 07 and 16 after the fixture fixes and confirm each one gives PASS or WARN.
+2. Test a real fork PR from a second account: the workflow waits for approval, gets no secrets, and the scan and report work.
+3. Approve the first baseline in `config/baseline.json` (owner, approver, target date per entry). It is empty today.
+4. Test the suppression flow: one valid approved entry in `config/suppressions.json` is honoured, and an expired or self-approved entry blocks the gate (G07).
+5. Add a scanner-failure fixture: a required scanner crashes or times out, the gate blocks (G02), and the report is still produced.
+6. Add a stale-database test: an old Grype database blocks the gate (G06).
+7. Check KEV and EPSS enrichment against a dependency with known KEV and EPSS values.
+8. Add the malicious-input fixtures from section 19.3 that are not covered yet: filenames with shell metacharacters, Markdown and HTML injection in scanner output, malformed JSON and SARIF, very large scanner output, archive path traversal, symlink escape, and an npm lifecycle script that must not run.
+9. Validate the artifact for a public repository: no real secrets, redaction works, retention period is set and recorded.
+10. Write the threat model for untrusted PRs as one short section (today it is spread across sections 4.5 and 17).
+11. Assign operational owners (section 18) and set up basic metrics and alerting: scanner failure rate, run duration, stale databases, gate overrides.
+12. Write the POC results summary: test results table, known limitations, and the list of changes needed before organization adoption.
+
+Development still to do:
+
+13. Helm: render charts with `helm template` (pinned, no network) and scan the output.
+14. Kustomize: run `kustomize build` on overlays and scan the output.
+15. Reachability for Python and JavaScript dependencies (only Go today).
+16. Betterleaks adoption check (section 7.2); keep gitleaks until it passes.
+17. Sigstore or signature verification for more tools (only Trivy and Opengrep today).
+18. Nightly run: baseline candidate generation and trend data (section 5.4).
+19. Group IaC findings per resource in the report so duplicates from Checkov, Trivy, KICS and Conftest are shorter.
+20. Reduce noise from low-confidence Opengrep audit rules on the repository's own `scripts/`.
+
+Accepted limitations (not counted as pending):
+
+- CDK synthesis is never run on untrusted code; only committed `cdk.out` templates are scanned.
+- A PR that edits `.github/workflows/pr-security.yml` changes what runs for that PR (25.1). The full fix needs organization required workflows (`Plan-org.md`).
 
 ---
 
@@ -1372,19 +1439,19 @@ A failed mandatory criterion means the platform is not production-ready, regardl
 ## 24. Immediate POC execution checklist
 
 - [x] Create exactly one public `aivar-sec-pipeline` repository in the personal GitHub account (`devilzzz-lab`).
-- [ ] Keep the repository free of company-confidential source code, real credentials and production configuration.
-- [ ] Keep the workflow, scripts, policies, tool locks, tests and documentation inside this same repository.
-- [ ] Do not create a separate central security repository or organization workflow template for this POC.
-- [ ] Use GitHub-hosted runners only; configure and verify the bootstrap/scan network split.
-- [ ] Define the normalized finding schema and POC configuration schema.
-- [ ] Implement tool locking, verification and update review.
-- [ ] Verify Betterleaks before making it a required scanner; retain a verified secret-scanning fallback.
-- [ ] Implement stack detection and the single required gate.
-- [ ] Implement the detailed report and artifact workflow.
-- [ ] Add vulnerable and secure fixtures for every supported stack.
-- [ ] Test malicious PR inputs, scanner failures and network egress restrictions.
-- [ ] Implement vulnerability enrichment, baseline, attack-path and policy engines.
-- [ ] Run nightly full scans and validate artifact access and redaction.
+- [x] Keep the repository free of company-confidential source code, real credentials and production configuration.
+- [x] Keep the workflow, scripts, policies, tool locks, tests and documentation inside this same repository.
+- [x] Do not create a separate central security repository or organization workflow template for this POC.
+- [x] Use GitHub-hosted runners only; configure and verify the bootstrap/scan network split.
+- [x] Define the normalized finding schema and POC configuration schema.
+- [x] Implement tool locking, verification and update review.
+- [ ] Verify Betterleaks before making it a required scanner; retain a verified secret-scanning fallback (gitleaks is the fallback today).
+- [x] Implement stack detection and the single required gate.
+- [x] Implement the detailed report and artifact workflow.
+- [x] Add vulnerable and secure fixtures for every supported stack.
+- [ ] Test malicious PR inputs, scanner failures and network egress restrictions (egress done; malicious inputs and scanner failures partly done, see 25.3).
+- [x] Implement vulnerability enrichment, baseline, attack-path and policy engines.
+- [ ] Run nightly full scans and validate artifact access and redaction (nightly runs; validation not recorded yet).
 - [ ] Complete and record all POC acceptance tests.
 - [ ] Prepare a separate recommendation for organization-level productization only after the POC is accepted.
 
@@ -1394,9 +1461,10 @@ A failed mandatory criterion means the platform is not production-ready, regardl
 
 | Area | Status |
 |---|---|
-| Repository | `devilzzz-lab/aivar-sec-pipeline`, public. Secret scanning, push protection, Dependabot alerts and security updates, private vulnerability reporting enabled |
+| Repository | `devilzzz-lab/aivar-sec-pipeline`, public. Secret scanning, push protection, Dependabot alerts and private vulnerability reporting enabled. Dependabot security updates are turned off on purpose, because the test fixtures contain vulnerable dependencies by design |
 | Actions settings | Only GitHub-owned actions allowed, full-SHA pinning required, default token read-only, Actions cannot approve PRs, approval required for outside contributors |
-| Branch ruleset `protect-main` | No deletion, no force push, linear history, PR required, conversations resolved, `security-gate` required, no bypass actors |
+| Branch ruleset `protect-main` | No deletion, no force push, linear history, PR required, conversations resolved, `security-gate` required, no bypass actors. Auto-merge is off; only the owner merges |
+| Branch model | `development-code` is the working branch (ruleset `protect-development-code`: no deletion, no force push, updates by admin only). Contributors work in a fork and open PRs into `development-code`. The security scan runs only on PRs into `main` |
 | Workflow | `.github/workflows/pr-security.yml`: detect, egress self-test, 20 scanner jobs (conditional per detected stack), report, `security-gate` |
 | Trusted code path | Scripts, policy, rules, baseline, suppressions and tool lock are checked out from the PR **base** commit; the PR commit is only read as data |
 | Tool lock | `tools/tools.lock.json` (binaries by GitHub-computed SHA-256, KICS by image digest, Trivy and Opengrep also Sigstore-verified), `tools/python/*.lock` (pip `--require-hashes`), `tools/js/package-lock.json` (npm ci `--ignore-scripts`), Go tools by exact module version |
@@ -1416,6 +1484,10 @@ On `pull_request`, GitHub runs the workflow definition from the PR's merge commi
 - Betterleaks adoption check; gitleaks is the interim scanner.
 - Signature verification for tools other than Trivy and Opengrep (SHA-256 pinning only).
 - Nightly baseline-candidate generation and trend metrics.
+
+### 25.3 POC progress
+
+See "POC progress: about 85% completed" at the top of this document.
 
 ---
 
