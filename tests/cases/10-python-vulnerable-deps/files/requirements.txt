@@ -1,5 +1,5 @@
 # SYNTHETIC TEST FIXTURE - known-vulnerable versions.
-requests==2.19.0
+requests==2.33.0
 PyYAML==5.3
 Jinja2==2.10
 urllib3==1.24.1
